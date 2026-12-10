@@ -24,6 +24,18 @@ Turn on **Settings > Space bar > Hold for symbols** and hold Space, then tap a l
 
 A quick tap of Space is still a normal space.
 
+### One key to add any shortcut: Alt+X
+
+Select something, then press **Alt+X** (or hold Caps Lock + X). MultiShortcuts sees what you selected and opens the right window, already filled in:
+
+- a file or folder selected in File Explorer → a shortcut that opens it (read straight from File Explorer, without the clipboard)
+- a highlighted web address → a shortcut that opens the website
+- a highlighted email address → you choose: a shortcut that types it, or one that starts an email to it
+- any other highlighted text → a shortcut that types it
+- nothing selected → a small window to pick what to add
+
+Highlighted text is read with a normal Copy, so the same privacy rules as Alt+C apply: if Alt+C capture is off, or **Type expansions directly** is on, Alt+X never copies and just opens the pick window. Everything Alt+X fills in is checked the same way as when you add it by hand. Alt+T, Alt+A, Alt+W, Alt+D and Alt+C still work as before.
+
 ### Picture shortcuts
 
 Snip part of the screen once, then type a short shortcut to paste it: a logo, a product photo, a flyer, a QR code. Tray menu → **Add a Shortcut** → **Picture or GIF (snip or file)**. You can add text before or after the picture. MultiShortcuts shows the picture before saving it and offers **Shrink** when it's large for a text message. A shortcut with a picture never presses Enter for you, so nothing is sent before you check it. Animated GIFs work too: choose a `.gif` file and it stays animated in Gmail, Google Voice, Slack, Teams and Discord.

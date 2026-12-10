@@ -1,5 +1,24 @@
 # Changelog
 
+## v2.4.0
+
+### New
+- **Alt+X adds any kind of shortcut** (X for "multiple"). Select something first, then press Alt+X (or hold Caps Lock + X), and the right Add window opens, already filled in:
+  - **A file or folder selected in File Explorer** → a shortcut that opens it: an app launcher for programs and their shortcuts, a document launcher for documents, a folder launcher for folders. An Internet shortcut (`.url`) becomes a website launcher. The selection is read from File Explorer itself (Windows 11 tabs included), so nothing goes through the clipboard. A file selected on the desktop works too (that one is copied).
+  - **A highlighted web address** (https://, http:// or www.) → a website launcher.
+  - **A highlighted email address** → you choose: a shortcut that types it, or one that starts an email to it.
+  - **Any other highlighted text** → a shortcut that types it, the same window as Alt+C.
+  - **Nothing selected** → a small window to pick: Text, Website or email, App, Document or folder, Picture or GIF, Form. The letters work on their own (T, W, A, D, I, F).
+- Also in the tray menu (**Add a Shortcut → Anything...**) and as **Add Anything** in the large menu.
+- People upgrading see a one-time What's New message about Alt+X.
+
+### Changed
+- Alt+T, Alt+A, Alt+W, Alt+D and Alt+C work exactly as before. Help (Alt+H) and the Quick Start list Alt+X first.
+
+### Security and privacy
+- Highlighted text can only be read with the other program's normal Copy, so Alt+X follows Alt+C's rules: if Alt+C capture is off, or **Type expansions directly** is on, Alt+X never copies and opens the pick window instead. The first time, it asks before copying (one answer covers Alt+X and Alt+C). The old clipboard is put back afterwards, unless something else changed it in the meantime.
+- What Alt+X finds only fills in the box. Every file, folder, web address and email is checked exactly as when it is added by hand (blocked link types, allowed file types, shortcut targets, the http:// question), and nothing is saved until you give it a name.
+
 ## v2.2.4
 
 ### Changed

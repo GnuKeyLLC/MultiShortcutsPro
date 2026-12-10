@@ -2,7 +2,7 @@
 #SingleInstance Force
 
 ;================================================
-; MULTISHORTCUTS PRO v2.3.0 - 2026
+; MULTISHORTCUTS PRO v2.4.0 - 2026
 ; STARTER & FULL MODES - ; / ` / = SHORTCUT FAMILIES
 ;================================================
 ; © GnuKey LLC
@@ -177,8 +177,17 @@
 ;     the shortcut files in place; old Double Tap/capital variants are
 ;     switched off before the new shortcuts go on; every save checks the
 ;     shortcut is really on and says so if not.
+; v2.4.0 (2026-12-10):
+;   - Alt+X adds ANY kind of shortcut (X = multiple). It looks at what
+;     is selected: a file or folder in File Explorer (read from Explorer,
+;     no clipboard) -> app / document / folder launcher; a highlighted
+;     web address -> website launcher; a highlighted email -> asks type
+;     it or email it; other highlighted text -> text expansion (Alt+C);
+;     nothing -> a small window to pick the kind. Alt+C's privacy rules
+;     apply to highlighted text. Alt+T/A/W/C/D work as before.
 ;================================================
 ; HOTKEYS:
+;   Alt+X  Add anything (looks at what is selected)
 ;   Alt+T  Add Text Expansion
 ;   Alt+A  Add App Launcher
 ;   Alt+C  Capture Selected Text as Expansion
@@ -205,7 +214,7 @@
 ;------------------------------------------------
 ; Version shown in every window title, tray tip and the tray tooltip.
 ; Change it here only.
-global appVersion := "2.3.0"
+global appVersion := "2.4.0"
 
 global config := Map(
     "Hotkeys", Map(
@@ -215,6 +224,7 @@ global config := Map(
         "AddDocumentLauncher", "!d",
         "ShowEditGUI",         "!e",
         "AddWebLauncher",      "!w",
+        "AddAnything",         "!x",    ; v2.4.0: one key adds any kind (X = multiple)
         "ImmediateBackup",     "!b",
         "QuickTextExpansion",  "!q",
         "ManageLaunchers",     "!l",
@@ -545,11 +555,17 @@ SafeInitialize() {
             SetTimer(ShowAutoTriggerNews, holdKeysNews ? -2500 : -1500)
         if (firstRun)                           ; a new install starts with these rules
             try IniWrite("1", prefsPath, "Mode", "AutoTriggersNews")
+        if (firstRun)                           ; a new install doesn't need the Alt+X news
+            try IniWrite("1", prefsPath, "Mode", "AltXNews")
         ; v2.2.2: people upgrading see the Alt+O tip box once, after any
         ; other What's New message
         if (!firstRun && !EasyMenuTipShown())
             SetTimer(ShowEasyMenuTip, (holdKeysNews || autoTrigNews) ? -4000 : -2500)
         justUnlocked := (appMode = "full" && TakeQuickStartFlag())
+        ; v2.4.0: people upgrading in Full mode hear about Alt+X once,
+        ; after any other message (the Quick Start already lists it)
+        if (!firstRun && appMode = "full" && TakeAltXNewsFlag() && !justUnlocked)
+            SetTimer(ShowAltXNews, -6000)
         if (justUnlocked)
             SetTimer(ShowFullQuickStart, -1500)
 
@@ -675,6 +691,7 @@ ShowFullQuickStart(*) {
     msg .= "EASY TO SEE:  press Alt+O any time for all your settings on one large screen,`n"
     msg .= "   or click the green H tray icon for the large menu (A+ makes the text bigger).`n`n"
     msg .= "BUILD YOUR OWN`n"
+    msg .= "   " . HotkeyLabel(hk["AddAnything"])         . "   Add anything: select text, a web address or a file first`n"
     msg .= "   " . HotkeyLabel(hk["AddExpansion"])        . "   Add text you type often`n"
     msg .= "   " . HotkeyLabel(hk["AddWebLauncher"])      . "   Add a website or email`n"
     msg .= "   " . HotkeyLabel(hk["AddLauncher"])         . "   Add an app`n"
@@ -713,6 +730,7 @@ SetupHotkeys() {
         Hotkey(hk["AddDocumentLauncher"], (*) => RunCommand(AddDocumentLauncher))
         Hotkey(hk["ShowEditGUI"],         (*) => RunCommand(() => ShowEditGUI("launchers")))
         Hotkey(hk["AddWebLauncher"],      (*) => RunCommand(AddWebLauncher))
+        Hotkey(hk["AddAnything"],         (*) => RunCommand(SmartAdd))
         Hotkey(hk["ImmediateBackup"],     (*) => RunCommand(ImmediateBackup))
         Hotkey(hk["QuickTextExpansion"],  (*) => RunCommand(QuickTextExpansion))
         Hotkey(hk["ManageLaunchers"],     (*) => RunCommand(() => ShowEditGUI("launchers")))
@@ -884,6 +902,8 @@ SetupFullTrayMenu() {
     A_TrayMenu.Add("Large Settings (Alt+O)",  (*) => ShowBigSettings())
     A_TrayMenu.Add()
     am := Menu()
+    am.Add("Anything... (Alt+X)",              (*) => ShowAddChooser())
+    am.Add()
     am.Add("Text Expansion (Alt+T, Space+F)",  (*) => AddNewExpansion())
     am.Add("Picture or GIF (snip or file)...", (*) => AddPictureShortcut())
     am.Add("App Launcher (Alt+A)",             (*) => AddNewLauncher())
@@ -964,6 +984,7 @@ ShowBigMenu(*) {
 
     if (appMode = "full") {
         items := [
+            ["Add Anything  (Alt+X)",  ShowAddChooser],
             ["Add Text",               AddNewExpansion],
             ["Add Picture or GIF",     AddPictureShortcut],
             ["Add App",                AddNewLauncher],
@@ -1683,17 +1704,22 @@ SortArray(arr) {
 ;------------------------------------------------
 ; ADD NEW ENTRY FUNCTIONS
 ;------------------------------------------------
-AddNewLauncher() {
+; v2.4.0: prefillPath = the program Alt+X found selected in File Explorer
+; (no file picker then). It is checked exactly like a picked file.
+AddNewLauncher(prefillPath := "") {
     global launcherPath, loadedLaunchers
     shortcut := PromptShortcut(
-        "Enter shortcut trigger name:`n`nExample: 'word' to open Microsoft Word",
+        (prefillPath != "")
+            ? "Shortcut name to open this app:`n" . NoMnemonic(prefillPath) . "`n`nExample: 'word'"
+            : "Enter shortcut trigger name:`n`nExample: 'word' to open Microsoft Word",
         "Add App Launcher", &instant)
     if (shortcut = "")
         return
     if (!CheckGlobalConflict(shortcut))
         return
-    selectedFile := FileSelect(1, A_ProgramFiles, "Select Application Executable",
-                               "Applications (*.exe; *.lnk)")
+    selectedFile := (prefillPath != "") ? prefillPath
+        : FileSelect(1, A_ProgramFiles, "Select Application Executable",
+                     "Applications (*.exe; *.lnk)")
     if (selectedFile = "")
         return
     ; IsAllowedTarget resolves .lnk files and checks what they point to
@@ -1703,17 +1729,23 @@ AddNewLauncher() {
               "App Launcher Added", "'" . shortcut . "' saved", instant)
 }
 
-AddDocumentLauncher() {
+; v2.4.0: prefillPath = the document or folder Alt+X found selected
+AddDocumentLauncher(prefillPath := "") {
     global launcherPath, loadedLaunchers
+    isDir := (prefillPath != "") && InStr(FileExist(prefillPath), "D")
     shortcut := PromptShortcut(
-        "Enter shortcut name for the document:`n`nExample: 'resume'",
-        "Add Document Launcher", &instant)
+        (prefillPath != "")
+            ? "Shortcut name to open this " . (isDir ? "folder" : "document") . ":`n"
+              . NoMnemonic(prefillPath) . "`n`nExample: '" . (isDir ? "taxes" : "resume") . "'"
+            : "Enter shortcut name for the document:`n`nExample: 'resume'",
+        isDir ? "Add Folder Launcher" : "Add Document Launcher", &instant)
     if (shortcut = "")
         return
     if (!CheckGlobalConflict(shortcut))
         return
-    selectedFile := FileSelect(1, A_MyDocuments, "Select Document",
-                               "Documents (*.doc;*.docx;*.pdf;*.txt;*.xlsx;*.pptx;*.csv)")
+    selectedFile := (prefillPath != "") ? prefillPath
+        : FileSelect(1, A_MyDocuments, "Select Document",
+                     "Documents (*.doc;*.docx;*.pdf;*.txt;*.xlsx;*.pptx;*.csv)")
     if (selectedFile = "")
         return
     if (!IsAllowedTarget(selectedFile))
@@ -1986,10 +2018,14 @@ IsPowerfulSystemTarget(path, anySystemFolder := true) {
 }
 
 ;---------------------------------------------
-AddWebLauncher() {
+; v2.4.0: prefill = the web address or email Alt+X found highlighted. It
+; is shown in the address box to check or change, then checked as usual.
+AddWebLauncher(prefill := "") {
     global launcherPath, loadedLaunchers
     shortcut := PromptShortcut(
-        "Enter trigger name:`n`nExample: 'gmail' or 'news'",
+        (prefill != "")
+            ? "Shortcut name to open:`n" . NoMnemonic(SubStr(prefill, 1, 200)) . "`n`nExample: 'gmail' or 'news'"
+            : "Enter trigger name:`n`nExample: 'gmail' or 'news'",
         "Web/Email Launcher", &instant)
     if (shortcut = "")
         return
@@ -1997,7 +2033,7 @@ AddWebLauncher() {
         return
     I2 := InputBox(
         "Enter URL or Email address:`n`nExamples:`nhttps://gmail.com`njohn@example.com",
-        "Target Address", "w400 h160", "https://")
+        "Target Address", "w400 h160", (prefill != "") ? prefill : "https://")
     if (I2.Result = "Cancel" || I2.Value = "")
         return
     target := Trim(I2.Value)
@@ -2458,7 +2494,12 @@ CaptureSelectedText() {
                "Nothing Selected", "Iconi")
         return
     }
+    ShowCaptureWindow(selectedText)
+}
 
+; The "name this text" window of Alt+C, also used by Alt+X (v2.4.0)
+ShowCaptureWindow(selectedText) {
+    global textExpansionPath
     preview := StrLen(selectedText) > 150
                ? SubStr(selectedText, 1, 147) . "..."
                : selectedText
@@ -2505,6 +2546,270 @@ CaptureSelectedText() {
         saveBtn.Enabled := true
         scEdit.Focus()
     }
+}
+
+;------------------------------------------------
+; ADD ANYTHING - ALT+X (v2.4.0)
+;------------------------------------------------
+; One key for every kind of shortcut (X = multiple). It looks at what is
+; selected and opens the matching Add window, already filled in:
+;   - a file or folder selected in File Explorer -> app / document /
+;     folder launcher. Read from Explorer itself: no clipboard.
+;   - a highlighted web address                  -> website launcher
+;   - a highlighted email address                -> asks: type it, or
+;                                                   start an email to it
+;   - other highlighted text                     -> text expansion (Alt+C)
+;   - nothing                                    -> a small window to pick
+;                                                   the kind
+; Highlighted text can only be read with the other app's Copy, so Alt+C's
+; privacy rules apply: with capture off or "Type expansions directly" on,
+; Alt+X never copies; it opens the pick-the-kind window instead. Whatever
+; is found only fills in the box: every target is still checked exactly
+; as when it is added by hand (IsAllowedTarget), and nothing is saved
+; until a name is given.
+SmartAdd() {
+    global allowCapture, privateTyping, prefsPath
+    hwnd := WinExist("A")
+    cls  := ""
+    pid  := 0
+    try cls := WinGetClass("ahk_id " . hwnd)
+    try pid := WinGetPID("ahk_id " . hwnd)
+
+    ; One of this script's own windows is in front: nothing to look at
+    if (!hwnd || pid = ProcessExist())
+        return ShowAddChooser()
+
+    ; 1. File Explorer: ask Explorer what is selected
+    if (cls = "CabinetWClass" || cls = "ExploreWClass") {
+        paths := ExplorerSelection(hwnd)
+        if (paths.Length > 1) {
+            MsgBox("More than one item is selected.`n`n" .
+                   "Select just one file or folder, then press Alt+X.",
+                   "Add a Shortcut", "Iconi")
+            return
+        }
+        if (paths.Length = 1)
+            return AddFromPath(paths[1])
+        return ShowAddChooser()
+    }
+
+    ; 2. Highlighted text (or a file on the desktop): needs Copy
+    if (!allowCapture || privateTyping)
+        return ShowAddChooser()
+    warned := "0"
+    try warned := IniRead(prefsPath, "Privacy", "CaptureWarned", "0")
+    if (warned != "1") {
+        msg := "Alt+X looks for highlighted text with the other app's normal Copy, "
+        msg .= "the same as Alt+C.`n`n"
+        msg .= "Windows clipboard history (Win+V), cloud clipboard and clipboard "
+        msg .= "managers may keep a copy of it. Don't use it on confidential text "
+        msg .= "(passwords, account numbers, patient or client details).`n`n"
+        msg .= "Files selected in File Explorer never use the clipboard.`n`n"
+        msg .= "Let Alt+X and Alt+C copy highlighted text?"
+        if (MsgBox(msg, "Alt+X Uses the Clipboard", "YesNo Icon! Default2") != "Yes")
+            return ShowAddChooser()
+        try IniWrite("1", prefsPath, "Privacy", "CaptureWarned")
+        ; The question took the focus: give it back before copying
+        try {
+            WinActivate("ahk_id " . hwnd)
+            WinWaitActive("ahk_id " . hwnd, , 1)
+        }
+    }
+    sel := CopySelection(&isFiles)
+    if (Trim(sel, " `t`r`n") = "")
+        return ShowAddChooser()
+
+    if (isFiles) {                       ; e.g. a file selected on the desktop
+        paths := StrSplit(Trim(sel, "`r`n"), "`n", "`r")
+        if (paths.Length > 1) {
+            MsgBox("More than one item is selected.`n`n" .
+                   "Select just one file or folder, then press Alt+X.",
+                   "Add a Shortcut", "Iconi")
+            return
+        }
+        return AddFromPath(paths[1])
+    }
+
+    switch ClassifySelection(sel, &target) {
+        case "web":
+            return AddWebLauncher(target)
+        case "email":
+            r := MsgBox("You highlighted an email address:`n`n" . target . "`n`n" .
+                        "Yes = a shortcut that TYPES it`n" .
+                        "No = a shortcut that STARTS AN EMAIL to it",
+                        "Add a Shortcut", "YesNoCancel Iconi")
+            if (r = "Yes")
+                return ShowCaptureWindow(target)
+            if (r = "No")
+                return AddWebLauncher(target)
+            return
+        case "path":
+            return AddFromPath(target)
+        default:
+            return ShowCaptureWindow(sel)
+    }
+}
+
+; Copies the selection of the window in front and puts the old clipboard
+; back - the same rules as Alt+C: it is only put back if nothing else has
+; changed the clipboard in the meantime. Returns "" when nothing was
+; highlighted. isFiles = true when files were copied (desktop icons);
+; the text is then their paths, one per line.
+CopySelection(&isFiles) {
+    isFiles := false
+    clipSaved := ClipboardAll()
+    A_Clipboard := ""
+    seqCleared := DllCall("GetClipboardSequenceNumber", "UInt")
+    Send("^c")
+    ; A short wait: with nothing highlighted most apps copy nothing, and
+    ; the pick-the-kind window shouldn't keep you waiting
+    if (!ClipWait(1)) {
+        if (DllCall("GetClipboardSequenceNumber", "UInt") = seqCleared)
+            A_Clipboard := clipSaved
+        return ""
+    }
+    isFiles := DllCall("IsClipboardFormatAvailable", "UInt", 15)   ; CF_HDROP
+    text := A_Clipboard
+    seqCopied := DllCall("GetClipboardSequenceNumber", "UInt")
+    Sleep(50)                ; let the other app finish its Copy
+    if (DllCall("GetClipboardSequenceNumber", "UInt") = seqCopied)
+        A_Clipboard := clipSaved
+    return text
+}
+
+; What kind of shortcut highlighted text suggests: "web" (target = the
+; address), "email" (target = the address), "path" (target = an existing
+; file or folder) or "text"
+ClassifySelection(sel, &target) {
+    target := ""
+    t := Trim(sel, " `t`r`n")
+    ; Anything long or on several lines is text to type
+    if (StrLen(t) > 2048 || RegExMatch(t, "[\r\n]"))
+        return "text"
+    if (RegExMatch(t, "i)^(https?://|mailto:)\S+$")) {
+        target := t
+        return "web"
+    }
+    if (RegExMatch(t, "i)^www\.[^\s/.]+\.\S+$")) {
+        target := "https://" . t
+        return "web"
+    }
+    if (RegExMatch(t, "^[^@\s<>()\[\]:;,`"]+@[^@\s<>()\[\]:;,`"]+\.[A-Za-z]{2,}$")) {
+        target := t
+        return "email"
+    }
+    p := Trim(t, '"')
+    if (RegExMatch(p, "^(?:[A-Za-z]:\\|\\\\)") && FileExist(p)) {
+        target := p
+        return "path"
+    }
+    return "text"
+}
+
+; A path or address shown in a window's text: & would otherwise underline
+; the next letter instead of showing ("Tom & Jerry" -> "Tom _Jerry")
+NoMnemonic(t) {
+    return StrReplace(t, "&", "&&")
+}
+
+; Opens the right Add window for a file or folder
+AddFromPath(p) {
+    attr := FileExist(p)
+    if (attr = "") {
+        MsgBox("That item isn't a regular file or folder on this PC, so a shortcut " .
+               "can't open it.`n`n" . p, "Add a Shortcut", "Iconi")
+        return
+    }
+    if (InStr(attr, "D"))
+        return AddDocumentLauncher(p)
+    SplitPath(p, , , &ext)
+    ext := StrLower(ext)
+    ; An Internet shortcut (.url): use the web address inside it
+    if (ext = "url") {
+        url := ""
+        try url := Trim(IniRead(p, "InternetShortcut", "URL", ""))
+        if (url != "")
+            return AddWebLauncher(url)
+    }
+    if (ext = "exe" || ext = "lnk")
+        return AddNewLauncher(p)
+    return AddDocumentLauncher(p)
+}
+
+; The full paths of the items selected in a File Explorer window. Asks
+; Explorer itself (Shell.Application), so the clipboard isn't used.
+; Stops after 2: Alt+X adds one at a time.
+ExplorerSelection(hwnd) {
+    paths := []
+    ; Windows 11 tabs share one window: find the tab in front
+    activeTab := 0
+    try activeTab := ControlGetHwnd("ShellTabWindowClass1", "ahk_id " . hwnd)
+    try {
+        for w in ComObject("Shell.Application").Windows {
+            try {
+                if (w.HWND != hwnd)
+                    continue
+                if (activeTab) {
+                    ; SID_STopLevelBrowser, IID_IShellBrowser
+                    sb := ComObjQuery(w, "{4C96BE40-915C-11CF-99D3-00AA004AE837}",
+                                         "{000214E2-0000-0000-C000-000000000046}")
+                    thisTab := 0
+                    ComCall(3, sb, "Ptr*", &thisTab)     ; IOleWindow::GetWindow
+                    if (thisTab != activeTab)
+                        continue
+                }
+                for item in w.Document.SelectedItems {
+                    paths.Push(item.Path)
+                    if (paths.Length > 1)
+                        break
+                }
+                return paths
+            }
+        }
+    }
+    return paths
+}
+
+; Alt+X with nothing selected: pick what to add. The letters work on
+; their own (T, W, A, D, I, F) while this window is in front.
+ShowAddChooser() {
+    global allowCapture, privateTyping
+    g := Gui("+AlwaysOnTop +ToolWindow", "Add a Shortcut")
+    g.SetFont("s11", "Segoe UI")
+    hdr := g.Add("Text", "x14 y12 w392", "What do you want to add?")
+    hdr.SetFont("s11 Bold")
+    items := [
+        ["&Text you type often",  AddNewExpansion],
+        ["&Website or email",     AddWebLauncher],
+        ["&App",                  AddNewLauncher],
+        ["&Document or folder",   AddDocumentLauncher],
+        ["P&icture or GIF",       AddPictureShortcut],
+        ["&Form",                 AddFormShortcut]
+    ]
+    for i, it in items {
+        pos := (Mod(i, 2) = 1) ? "x14 y+8" : "x+12 yp"
+        g.Add("Button", pos . " w190 h40", it[1])
+            .OnEvent("Click", AddChooserPick.Bind(g, it[2]))
+    }
+    tip := (allowCapture && !privateTyping)
+        ? "Next time, highlight text or a web address, or select a file in File " .
+          "Explorer, before pressing Alt+X: it fills it in for you."
+        : "Next time, select a file in File Explorer before pressing Alt+X: it " .
+          "fills it in for you. (Highlighted text isn't read, because Alt+C " .
+          "capture is off or Type expansions directly is on.)"
+    g.SetFont("s9")
+    g.Add("Text", "x14 y+12 w392 cGray", tip)
+    g.SetFont("s10")
+    g.Add("Button", "x306 y+10 w100 h30", "Cancel").OnEvent("Click", (*) => g.Destroy())
+    g.OnEvent("Close",  (*) => g.Destroy())
+    g.OnEvent("Escape", (*) => g.Destroy())
+    g.Show("w420")
+}
+
+; Closes the pick window first, so the chosen Add window opens cleanly
+AddChooserPick(g, fn, *) {
+    g.Destroy()
+    SetTimer(fn, -100)
 }
 
 ;------------------------------------------------
@@ -4446,6 +4751,7 @@ ShowFullHelp() {
         [holdKeysOn ? "HOLD KEYS  (on)" : "HOLD KEYS  (off - turn on in the tray menu)",
          HoldKeysHelpRows()],
         ["ADD NEW SHORTCUTS", [
+            [hk["AddAnything"],         "Add Anything (looks at what is selected)"],
             [hk["AddExpansion"],        "Add Text Expansion"],
             [hk["AddLauncher"],         "Add App Launcher"],
             [hk["AddDocumentLauncher"], "Add Document Launcher"],
@@ -7399,6 +7705,30 @@ AutoTriggerHelpText() {
     msg .= "Swipe 2-letter is a phone-only trigger. Each of these can be turned off`n"
     msg .= "here: tray menu > Settings > Shortcut Triggers."
     return msg
+}
+
+; True once: the first start of v2.4.0 or later (a new install counts as
+; seen - its Quick Start lists Alt+X)
+TakeAltXNewsFlag() {
+    global prefsPath
+    try {
+        if (IniRead(prefsPath, "Mode", "AltXNews", "0") = "1")
+            return false
+        IniWrite("1", prefsPath, "Mode", "AltXNews")
+        return true
+    }
+    return false
+}
+
+ShowAltXNews() {
+    msg := "NEW in " . appVersion . ": Alt+X adds any kind of shortcut.`n`n"
+    msg .= "Select something first, then press Alt+X (or Caps Lock + X):`n`n"
+    msg .= "   A file or folder in File Explorer  ->  a shortcut that opens it`n"
+    msg .= "   A highlighted web address  ->  a shortcut that opens the website`n"
+    msg .= "   Other highlighted text  ->  a shortcut that types it`n"
+    msg .= "   Nothing selected  ->  pick what to add`n`n"
+    msg .= "Alt+T, Alt+A, Alt+W, Alt+D and Alt+C still work as before."
+    MsgBox(msg, "What's New in MultiShortcuts Pro " . appVersion, "Iconi")
 }
 
 ShowAutoTriggerNews() {
