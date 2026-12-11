@@ -20,6 +20,20 @@
 - Highlighted text can only be read with the other program's normal Copy, so Alt+X follows Alt+C's rules: if Alt+C capture is off, or **Type expansions directly** is on, Alt+X never copies and opens the pick window instead. The first time, it asks before copying (one answer covers Alt+X and Alt+C). The old clipboard is put back afterwards, unless something else changed it in the meantime.
 - What Alt+X finds only fills in the box. Every file, folder, web address and email is checked exactly as when it is added by hand (blocked link types, allowed file types, shortcut targets, the http:// question), and nothing is saved until you give it a name.
 
+## v2.3.0
+
+### New
+- **Open a website in the right Chrome profile.** Work and personal Google accounts? Each shortcut opens in the right one, with no signing out and back in. When you add a website (Alt+W) and Chrome has two or more profiles with one signed in to Google, MultiShortcuts asks which profile it should open in, or **Whichever Chrome is using**. To change it later: Edit Shortcuts → the launcher → **Chrome Profile...** People with one Chrome profile never see any of this.
+  - The shortcut remembers the profile's **email**, not Chrome's folder name (`Profile 1`), which can differ from PC to PC. Saved as `net9 {chrome:you@gmail.com}https://app.netlify.com`.
+  - If no Chrome profile on this PC is signed in with that email, **nothing opens** (never the wrong account) and a message lists the profiles this PC has.
+  - **How does it know your profiles?** It reads Chrome's own profile list on this PC (`Local State`). Nothing is sent anywhere, Chrome isn't changed, and your passwords, history and cookies are never opened.
+
+### Fixed
+- An edited shortcut could do nothing until a manual reload. The file watcher now compares the file's text (OneDrive or antivirus touching the file no longer restarts the script) and reloads only the shortcut files, in place. Old Double Tap and capital variants are switched off before the new shortcuts go on, and every save checks that the shortcut is really on and says so if not.
+
+### Security
+- The Chrome profile and the address are checked before anything runs: only a real email, an https:// or http:// address and Chrome's own profile folder name are used, and Chrome is started with the profile and the address only. Chrome's profile list is read with a strict, read-only parser with size and depth limits.
+
 ## v2.2.4
 
 ### Changed

@@ -36,6 +36,12 @@ Select something, then press **Alt+X** (or hold Caps Lock + X). MultiShortcuts s
 
 Highlighted text is read with a normal Copy, so the same privacy rules as Alt+C apply: if Alt+C capture is off, or **Type expansions directly** is on, Alt+X never copies and just opens the pick window. Everything Alt+X fills in is checked the same way as when you add it by hand. Alt+T, Alt+A, Alt+W, Alt+D and Alt+C still work as before.
 
+### Work and personal Google accounts?
+
+Each website shortcut can open in the right Chrome profile: no more signing out and back in. When you add a website (Alt+W or Alt+X) and Chrome has more than one profile, choose which one it opens in. Change it any time in Edit Shortcuts → **Chrome Profile...**. If that account isn't on the PC you're using, nothing opens, so it's never the wrong account.
+
+**How does it know your profiles?** It reads Chrome's own profile list on this PC. MultiShortcuts only reads it: nothing is sent anywhere, Chrome isn't changed, and your passwords, history and cookies are never opened.
+
 ### Picture shortcuts
 
 Snip part of the screen once, then type a short shortcut to paste it: a logo, a product photo, a flyer, a QR code. Tray menu → **Add a Shortcut** → **Picture or GIF (snip or file)**. You can add text before or after the picture. MultiShortcuts shows the picture before saving it and offers **Shrink** when it's large for a text message. A shortcut with a picture never presses Enter for you, so nothing is sent before you check it. Animated GIFs work too: choose a `.gif` file and it stays animated in Gmail, Google Voice, Slack, Teams and Discord.
