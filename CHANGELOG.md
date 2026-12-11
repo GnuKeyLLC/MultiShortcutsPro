@@ -1,5 +1,42 @@
 # Changelog
 
+## v2.4.0
+
+### New
+- **Alt+X adds any kind of shortcut** (X for "multiple"). Select something first, then press Alt+X (or hold Caps Lock + X), and the right Add window opens, already filled in:
+  - **A file or folder selected in File Explorer** → a shortcut that opens it: an app launcher for programs and their shortcuts, a document launcher for documents, a folder launcher for folders. An Internet shortcut (`.url`) becomes a website launcher. The selection is read from File Explorer itself (Windows 11 tabs included), so nothing goes through the clipboard. A file selected on the desktop works too (that one is copied).
+  - **A highlighted web address** (https://, http:// or www.) → a website launcher.
+  - **A highlighted email address** → you choose: a shortcut that types it, or one that starts an email to it.
+  - **Any other highlighted text** → a shortcut that types it, the same window as Alt+C.
+  - **Nothing selected** → a small window to pick: Text, Website or email, App, Document or folder, Picture or GIF, Form. The letters work on their own (T, W, A, D, I, F).
+- Also in the tray menu (**Add a Shortcut → Anything...**) and as **Add Anything** in the large menu.
+- People upgrading see a one-time What's New message about Alt+X.
+
+### Changed
+- **The space bar waits a little longer.** With **Hold for symbols** or **Hold for Shift** on, Space must now be held on its own for about a third of a second (350 ms, was 250 ms) before it gives a symbol or Shift, so a thumb resting on Space no longer types symbols by accident. To change it: tray menu → **Settings → Space bar → How long to hold Space...** (150 to 1000 ms), or **How long to hold Space...** on the Alt+O screen. A time you set yourself is kept.
+- Alt+T, Alt+A, Alt+W, Alt+D and Alt+C work exactly as before.
+
+### Fixed
+- The last v2.3.0 build stopped with "Error: Invalid option" when it started (line 4788, the "Chrome Profile Not Found" message). That message is now built in a way AutoHotkey reads correctly. Help (Alt+H) and the Quick Start list Alt+X first.
+
+### Security and privacy
+- Highlighted text can only be read with the other program's normal Copy, so Alt+X follows Alt+C's rules: if Alt+C capture is off, or **Type expansions directly** is on, Alt+X never copies and opens the pick window instead. The first time, it asks before copying (one answer covers Alt+X and Alt+C). The old clipboard is put back afterwards, unless something else changed it in the meantime.
+- What Alt+X finds only fills in the box. Every file, folder, web address and email is checked exactly as when it is added by hand (blocked link types, allowed file types, shortcut targets, the http:// question), and nothing is saved until you give it a name.
+
+## v2.3.0
+
+### New
+- **Open a website in the right Chrome profile.** Work and personal Google accounts? Each shortcut opens in the right one, with no signing out and back in. When you add a website (Alt+W) and Chrome has two or more profiles with one signed in to Google, MultiShortcuts asks which profile it should open in, or **Whichever Chrome is using**. To change it later: Edit Shortcuts → the launcher → **Chrome Profile...** People with one Chrome profile never see any of this.
+  - The shortcut remembers the profile's **email**, not Chrome's folder name (`Profile 1`), which can differ from PC to PC. Saved as `net9 {chrome:you@gmail.com}https://app.netlify.com`.
+  - If no Chrome profile on this PC is signed in with that email, **nothing opens** (never the wrong account) and a message lists the profiles this PC has.
+  - **How does it know your profiles?** It reads Chrome's own profile list on this PC (`Local State`). Nothing is sent anywhere, Chrome isn't changed, and your passwords, history and cookies are never opened.
+
+### Fixed
+- An edited shortcut could do nothing until a manual reload. The file watcher now compares the file's text (OneDrive or antivirus touching the file no longer restarts the script) and reloads only the shortcut files, in place. Old Double Tap and capital variants are switched off before the new shortcuts go on, and every save checks that the shortcut is really on and says so if not.
+
+### Security
+- The Chrome profile and the address are checked before anything runs: only a real email, an https:// or http:// address and Chrome's own profile folder name are used, and Chrome is started with the profile and the address only. Chrome's profile list is read with a strict, read-only parser with size and depth limits.
+
 ## v2.2.4
 
 ### Changed

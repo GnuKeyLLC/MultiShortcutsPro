@@ -2,7 +2,7 @@
 #SingleInstance Force
 
 ;================================================
-; MULTISHORTCUTS PRO v2.2.4 - 2026
+; MULTISHORTCUTS PRO v2.4.0 - 2026
 ; STARTER & FULL MODES - ; / ` / = SHORTCUT FAMILIES
 ;================================================
 ; © GnuKey LLC
@@ -164,8 +164,34 @@
 ; v2.2.4 (2026-11-23):
 ;   - "GIF" in the picture buttons and menu (Add Picture or GIF), so
 ;     people know a moving GIF is possible before they start
+; v2.3.0 (2026-11-27):
+;   - web launchers can open in a chosen Chrome profile (work and personal
+;     Google accounts): Add Website asks "Open in which Chrome profile?"
+;     when Chrome has 2+ profiles; Edit Shortcuts has Chrome Profile...
+;     Saved as {chrome:email}https://... - the email, not Chrome's folder
+;     name, which differs between PCs. If no profile is signed in with that
+;     email, nothing opens (never the wrong account).
+;   - fixed: an edited shortcut could do nothing until a manual reload.
+;     The file watcher now compares the file's text (OneDrive/antivirus
+;     touching the time no longer restarts the script) and reloads only
+;     the shortcut files in place; old Double Tap/capital variants are
+;     switched off before the new shortcuts go on; every save checks the
+;     shortcut is really on and says so if not.
+; v2.4.0 (2026-12-10):
+;   - Space bar (Hold for symbols / Shift): Space must now be held alone
+;     350 ms instead of 250 before it acts, so a thumb resting on Space
+;     no longer types symbols by accident. Settings > Space bar > How
+;     long to hold Space... changes it (prefs.ini [HoldKeys] SpaceMs).
+;   - Alt+X adds ANY kind of shortcut (X = multiple). It looks at what
+;     is selected: a file or folder in File Explorer (read from Explorer,
+;     no clipboard) -> app / document / folder launcher; a highlighted
+;     web address -> website launcher; a highlighted email -> asks type
+;     it or email it; other highlighted text -> text expansion (Alt+C);
+;     nothing -> a small window to pick the kind. Alt+C's privacy rules
+;     apply to highlighted text. Alt+T/A/W/C/D work as before.
 ;================================================
 ; HOTKEYS:
+;   Alt+X  Add anything (looks at what is selected)
 ;   Alt+T  Add Text Expansion
 ;   Alt+A  Add App Launcher
 ;   Alt+C  Capture Selected Text as Expansion
@@ -192,7 +218,7 @@
 ;------------------------------------------------
 ; Version shown in every window title, tray tip and the tray tooltip.
 ; Change it here only.
-global appVersion := "2.2.4"
+global appVersion := "2.4.0"
 
 global config := Map(
     "Hotkeys", Map(
@@ -202,6 +228,7 @@ global config := Map(
         "AddDocumentLauncher", "!d",
         "ShowEditGUI",         "!e",
         "AddWebLauncher",      "!w",
+        "AddAnything",         "!x",    ; v2.4.0: one key adds any kind (X = multiple)
         "ImmediateBackup",     "!b",
         "QuickTextExpansion",  "!q",
         "ManageLaunchers",     "!l",
@@ -334,7 +361,7 @@ global spaceSubMenu      := ""        ; the tray sub-menu (rebuilt with the tray
 global spaceItemOff      := "Off - normal space bar"
 global spaceItemSym      := "Hold for symbols   (Space + J = !)"
 global spaceItemShift    := "Hold for Shift   (Space + a = A)"
-global spaceSymMs        := 250       ; how long Space is held alone before it becomes the symbol layer
+global spaceSymMs        := 350       ; how long Space is held alone before it becomes the symbol layer (v2.4.0: was 250)
 ; Hold Space, then tap the letter. Order = how the list is shown.
 global spaceSymbolList := [
     ["j", "!"],     ; right index, home row
@@ -393,6 +420,7 @@ global mouseItemCtrl     := "Click = `;, hold = Ctrl   (like the semicolon)"
 global lastLauncherMod := 0
 global lastExpMod := 0
 global lastReload      := 0
+global lastSeenText    := Map()   ; v2.3.0: path -> text last loaded or saved here
 
 CheckFileTimes() {
     global launcherPath, textExpansionPath, lastLauncherMod, lastExpMod, lastReload
@@ -420,18 +448,44 @@ CheckFileTimes() {
         } catch {
             return  ; File still busy - skip this cycle, will retry on next poll
         }
+        ; v2.3.0: judged by what the file SAYS, not only its time. OneDrive
+        ; or a virus scanner can touch the time after the script's own save,
+        ; which used to restart the whole script - and while it restarted,
+        ; no shortcut worked.
+        changedL := tLauncher > lastLauncherMod && FileChangedOutside(launcherPath)
+        changedE := tExp > lastExpMod && FileChangedOutside(textExpansionPath)
+        if (!changedL && !changedE) {
+            lastLauncherMod := tLauncher
+            lastExpMod      := tExp
+            return
+        }
         ; Don't reload while one of this script's windows is open - it would
         ; wipe unsaved input. The times aren't recorded yet, so the change
         ; is picked up on a later check once the window is closed.
-        if (!WinExist("ahk_class AutoHotkeyGUI ahk_pid " . DllCall("GetCurrentProcessId"))) {
-            lastLauncherMod := tLauncher
-            lastExpMod      := tExp
-            lastReload      := A_TickCount
-            TrayTip("File Change Detected",
-                    "Shortcuts file modified externally.`nReloading in 2 seconds...", "Iconi")
-            SetTimer(ReloadScriptSilent, -2000)
-        }
+        if (WinExist("ahk_class AutoHotkeyGUI ahk_pid " . DllCall("GetCurrentProcessId")))
+            return
+        lastLauncherMod := tLauncher
+        lastExpMod      := tExp
+        lastReload      := A_TickCount
+        ; v2.3.0: the shortcut files are read again in place (the same as
+        ; after a save in Edit Shortcuts) instead of restarting the script,
+        ; so shortcuts keep working the whole time
+        if (changedL)
+            LoadLaunchers()
+        if (changedE)
+            LoadTextExpansions()
+        TrayTip("Shortcuts Reloaded", "Reloaded shortcuts after an outside edit.", "Iconi")
     }
+}
+
+; True if the file's text differs from what this script last loaded or
+; saved (an unreadable file counts as changed, so it is retried)
+FileChangedOutside(path) {
+    global lastSeenText
+    try text := FileRead(path, "UTF-8")
+    catch
+        return true
+    return !(lastSeenText.Has(path) && lastSeenText[path] == text)
 }
 
 ReloadScriptSilent() {
@@ -505,11 +559,17 @@ SafeInitialize() {
             SetTimer(ShowAutoTriggerNews, holdKeysNews ? -2500 : -1500)
         if (firstRun)                           ; a new install starts with these rules
             try IniWrite("1", prefsPath, "Mode", "AutoTriggersNews")
+        if (firstRun)                           ; a new install doesn't need the Alt+X news
+            try IniWrite("1", prefsPath, "Mode", "AltXNews")
         ; v2.2.2: people upgrading see the Alt+O tip box once, after any
         ; other What's New message
         if (!firstRun && !EasyMenuTipShown())
             SetTimer(ShowEasyMenuTip, (holdKeysNews || autoTrigNews) ? -4000 : -2500)
         justUnlocked := (appMode = "full" && TakeQuickStartFlag())
+        ; v2.4.0: people upgrading in Full mode hear about Alt+X once,
+        ; after any other message (the Quick Start already lists it)
+        if (!firstRun && appMode = "full" && TakeAltXNewsFlag() && !justUnlocked)
+            SetTimer(ShowAltXNews, -6000)
         if (justUnlocked)
             SetTimer(ShowFullQuickStart, -1500)
 
@@ -635,6 +695,7 @@ ShowFullQuickStart(*) {
     msg .= "EASY TO SEE:  press Alt+O any time for all your settings on one large screen,`n"
     msg .= "   or click the green H tray icon for the large menu (A+ makes the text bigger).`n`n"
     msg .= "BUILD YOUR OWN`n"
+    msg .= "   " . HotkeyLabel(hk["AddAnything"])         . "   Add anything: select text, a web address or a file first`n"
     msg .= "   " . HotkeyLabel(hk["AddExpansion"])        . "   Add text you type often`n"
     msg .= "   " . HotkeyLabel(hk["AddWebLauncher"])      . "   Add a website or email`n"
     msg .= "   " . HotkeyLabel(hk["AddLauncher"])         . "   Add an app`n"
@@ -673,6 +734,7 @@ SetupHotkeys() {
         Hotkey(hk["AddDocumentLauncher"], (*) => RunCommand(AddDocumentLauncher))
         Hotkey(hk["ShowEditGUI"],         (*) => RunCommand(() => ShowEditGUI("launchers")))
         Hotkey(hk["AddWebLauncher"],      (*) => RunCommand(AddWebLauncher))
+        Hotkey(hk["AddAnything"],         (*) => RunCommand(SmartAdd))
         Hotkey(hk["ImmediateBackup"],     (*) => RunCommand(ImmediateBackup))
         Hotkey(hk["QuickTextExpansion"],  (*) => RunCommand(QuickTextExpansion))
         Hotkey(hk["ManageLaunchers"],     (*) => RunCommand(() => ShowEditGUI("launchers")))
@@ -844,6 +906,8 @@ SetupFullTrayMenu() {
     A_TrayMenu.Add("Large Settings (Alt+O)",  (*) => ShowBigSettings())
     A_TrayMenu.Add()
     am := Menu()
+    am.Add("Anything... (Alt+X)",              (*) => ShowAddChooser())
+    am.Add()
     am.Add("Text Expansion (Alt+T, Space+F)",  (*) => AddNewExpansion())
     am.Add("Picture or GIF (snip or file)...", (*) => AddPictureShortcut())
     am.Add("App Launcher (Alt+A)",             (*) => AddNewLauncher())
@@ -924,6 +988,7 @@ ShowBigMenu(*) {
 
     if (appMode = "full") {
         items := [
+            ["Add Anything  (Alt+X)",  ShowAddChooser],
             ["Add Text",               AddNewExpansion],
             ["Add Picture or GIF",     AddPictureShortcut],
             ["Add App",                AddNewLauncher],
@@ -1045,6 +1110,7 @@ ShowBigSettings(x := "", y := "") {
         ["pick", "Like semicolon (`; / Ctrl)",   mouseKeyOn && mouseKeyMode != "alt",  () => SetMouseMode("ctrl")],
         ["head", "Fine-Tune Your Keys"],
         ["do",   "How long to hold...",          SetHoldKeysTime],
+        ["do",   "How long to hold Space...",    SetSpaceHoldTime],
         ["open", "Change the " . config["Triggers"]["WinCmd"] . " and " . config["Triggers"]["AppLaunch"] . " keys...", () => ShowTriggerSetup()]
     ]
 
@@ -1366,6 +1432,8 @@ SaveEntry(filePath, shortcut, target, reloadFn, successTitle, successMsg, instan
             LoadLaunchers()
         }
         reloadFn.Call()
+        if (!WarnIfNotLive(shortcut, filePath = launcherPath))
+            return true          ; saved - the warning says why it isn't on yet
         if (!otherOk) {
             PlayFeedback("ErrorSound")
             MsgBox("'" . shortcut . "' was saved, but the old " . otherKind .
@@ -1406,6 +1474,21 @@ RewriteFile(filePath, dataMap, headerComment, instSet := "") {
     return true
 }
 
+; v2.3.0: after a save, check the shortcut really is switched on. If it
+; isn't, say so (once) instead of leaving a shortcut that silently does
+; nothing until a reload.
+WarnIfNotLive(name, isLauncher) {
+    global registeredLaunchers, registeredExpansions, config
+    if ((isLauncher ? registeredLaunchers : registeredExpansions).Has(name))
+        return true
+    PlayFeedback("ErrorSound")
+    MsgBox("'" . name . "' was saved, but it could not be switched on, so typing it " .
+           "won't do anything yet.`n`nReload MultiShortcuts (" .
+           HotkeyLabel(config["Hotkeys"]["ReloadScript"]) . ", or right-click the tray icon " .
+           "> Reload) and try it again.", "Saved - Not Switched On", "Icon!")
+    return false
+}
+
 ; Success notice for a save - with a warning added if the automatic
 ; backup failed, so a missing backup is never hidden behind "saved"
 SavedNotice(title, msg) {
@@ -1431,7 +1514,7 @@ SavedNotice(title, msg) {
 ; Returns "" on success (or when nothing needed changing), otherwise the
 ; reason it failed. On failure the original file is left as it was.
 ReplaceFileSafely(filePath, newContent, backup := 0) {
-    global backupFailedFile
+    global backupFailedFile, lastSeenText
     lockPath := filePath . ".lock"
     tempPath := filePath . ".tmp"
     backPath := filePath . ".bak"
@@ -1468,6 +1551,7 @@ ReplaceFileSafely(filePath, newContent, backup := 0) {
                 throw Error("Windows could not replace the file (error " . A_LastError . ")")
         }
         try FileDelete(backPath)
+        lastSeenText[filePath] := newContent    ; our own save is never an "outside edit"
         MarkOwnWrite()
         return ""
     } catch Error as err {
@@ -1625,17 +1709,22 @@ SortArray(arr) {
 ;------------------------------------------------
 ; ADD NEW ENTRY FUNCTIONS
 ;------------------------------------------------
-AddNewLauncher() {
+; v2.4.0: prefillPath = the program Alt+X found selected in File Explorer
+; (no file picker then). It is checked exactly like a picked file.
+AddNewLauncher(prefillPath := "") {
     global launcherPath, loadedLaunchers
     shortcut := PromptShortcut(
-        "Enter shortcut trigger name:`n`nExample: 'word' to open Microsoft Word",
+        (prefillPath != "")
+            ? "Shortcut name to open this app:`n" . NoMnemonic(prefillPath) . "`n`nExample: 'word'"
+            : "Enter shortcut trigger name:`n`nExample: 'word' to open Microsoft Word",
         "Add App Launcher", &instant)
     if (shortcut = "")
         return
     if (!CheckGlobalConflict(shortcut))
         return
-    selectedFile := FileSelect(1, A_ProgramFiles, "Select Application Executable",
-                               "Applications (*.exe; *.lnk)")
+    selectedFile := (prefillPath != "") ? prefillPath
+        : FileSelect(1, A_ProgramFiles, "Select Application Executable",
+                     "Applications (*.exe; *.lnk)")
     if (selectedFile = "")
         return
     ; IsAllowedTarget resolves .lnk files and checks what they point to
@@ -1645,17 +1734,23 @@ AddNewLauncher() {
               "App Launcher Added", "'" . shortcut . "' saved", instant)
 }
 
-AddDocumentLauncher() {
+; v2.4.0: prefillPath = the document or folder Alt+X found selected
+AddDocumentLauncher(prefillPath := "") {
     global launcherPath, loadedLaunchers
+    isDir := (prefillPath != "") && InStr(FileExist(prefillPath), "D")
     shortcut := PromptShortcut(
-        "Enter shortcut name for the document:`n`nExample: 'resume'",
-        "Add Document Launcher", &instant)
+        (prefillPath != "")
+            ? "Shortcut name to open this " . (isDir ? "folder" : "document") . ":`n"
+              . NoMnemonic(prefillPath) . "`n`nExample: '" . (isDir ? "taxes" : "resume") . "'"
+            : "Enter shortcut name for the document:`n`nExample: 'resume'",
+        isDir ? "Add Folder Launcher" : "Add Document Launcher", &instant)
     if (shortcut = "")
         return
     if (!CheckGlobalConflict(shortcut))
         return
-    selectedFile := FileSelect(1, A_MyDocuments, "Select Document",
-                               "Documents (*.doc;*.docx;*.pdf;*.txt;*.xlsx;*.pptx;*.csv)")
+    selectedFile := (prefillPath != "") ? prefillPath
+        : FileSelect(1, A_MyDocuments, "Select Document",
+                     "Documents (*.doc;*.docx;*.pdf;*.txt;*.xlsx;*.pptx;*.csv)")
     if (selectedFile = "")
         return
     if (!IsAllowedTarget(selectedFile))
@@ -1723,6 +1818,25 @@ IsAllowedTarget(target, action := "add", depth := 0, keepScheme := "") {
                "Use a full path instead.`n`n" . raw,
                "Security Block", "Icon!")
         return false
+    }
+
+    ; v2.3.0: {chrome:email}https://... = open in that Chrome profile. The
+    ; email must be a plain address and the rest a web address, which then
+    ; gets every normal link check below.
+    if (SubStr(cleaned, 1, 8) = "{chrome:") {
+        if (!SplitChromeTarget(raw, &cEmail, &cUrl) || !IsSafeChromeEmail(cEmail)) {
+            MsgBox("The Chrome profile part of this launcher isn't valid. It must look like`n" .
+                   "   {chrome:name@example.com}https://example.com`n`n" . raw,
+                   "Security Block", "Icon!")
+            return false
+        }
+        if (!IsSafeChromeUrl(cUrl)) {
+            MsgBox("A Chrome profile can only be set for a web address (https://...) " .
+                   "with no spaces or quote marks in it.`n`n" . raw,
+                   "Security Block", "Icon!")
+            return false
+        }
+        return IsAllowedTarget(cUrl, action, depth, keepScheme)
     }
 
     ; ftp:// isn't used by any feature and is unencrypted: refused for new
@@ -1909,10 +2023,14 @@ IsPowerfulSystemTarget(path, anySystemFolder := true) {
 }
 
 ;---------------------------------------------
-AddWebLauncher() {
+; v2.4.0: prefill = the web address or email Alt+X found highlighted. It
+; is shown in the address box to check or change, then checked as usual.
+AddWebLauncher(prefill := "") {
     global launcherPath, loadedLaunchers
     shortcut := PromptShortcut(
-        "Enter trigger name:`n`nExample: 'gmail' or 'news'",
+        (prefill != "")
+            ? "Shortcut name to open:`n" . NoMnemonic(SubStr(prefill, 1, 200)) . "`n`nExample: 'gmail' or 'news'"
+            : "Enter trigger name:`n`nExample: 'gmail' or 'news'",
         "Web/Email Launcher", &instant)
     if (shortcut = "")
         return
@@ -1920,7 +2038,7 @@ AddWebLauncher() {
         return
     I2 := InputBox(
         "Enter URL or Email address:`n`nExamples:`nhttps://gmail.com`njohn@example.com",
-        "Target Address", "w400 h160", "https://")
+        "Target Address", "w400 h160", (prefill != "") ? prefill : "https://")
     if (I2.Result = "Cancel" || I2.Value = "")
         return
     target := Trim(I2.Value)
@@ -1944,6 +2062,14 @@ AddWebLauncher() {
     }
     if (!IsAllowedTarget(target, "add", 0, keep))
         return
+    ; v2.3.0: a web address can open in a chosen Chrome profile. Asked only
+    ; when Chrome has two or more profiles and one is signed in to Google.
+    if (RegExMatch(target, "i)^https?://") && IsSafeChromeUrl(target)) {
+        pick := PickChromeProfile(shortcut, "", "", true)
+        if (!pick.ok)
+            return
+        target := WithChromeProfile(target, pick.email)
+    }
     SaveEntry(launcherPath, shortcut, target, LoadLaunchers,
               "Web Launcher Added", "'" . shortcut . "' saved", instant)
 }
@@ -2373,7 +2499,12 @@ CaptureSelectedText() {
                "Nothing Selected", "Iconi")
         return
     }
+    ShowCaptureWindow(selectedText)
+}
 
+; The "name this text" window of Alt+C, also used by Alt+X (v2.4.0)
+ShowCaptureWindow(selectedText) {
+    global textExpansionPath
     preview := StrLen(selectedText) > 150
                ? SubStr(selectedText, 1, 147) . "..."
                : selectedText
@@ -2420,6 +2551,270 @@ CaptureSelectedText() {
         saveBtn.Enabled := true
         scEdit.Focus()
     }
+}
+
+;------------------------------------------------
+; ADD ANYTHING - ALT+X (v2.4.0)
+;------------------------------------------------
+; One key for every kind of shortcut (X = multiple). It looks at what is
+; selected and opens the matching Add window, already filled in:
+;   - a file or folder selected in File Explorer -> app / document /
+;     folder launcher. Read from Explorer itself: no clipboard.
+;   - a highlighted web address                  -> website launcher
+;   - a highlighted email address                -> asks: type it, or
+;                                                   start an email to it
+;   - other highlighted text                     -> text expansion (Alt+C)
+;   - nothing                                    -> a small window to pick
+;                                                   the kind
+; Highlighted text can only be read with the other app's Copy, so Alt+C's
+; privacy rules apply: with capture off or "Type expansions directly" on,
+; Alt+X never copies; it opens the pick-the-kind window instead. Whatever
+; is found only fills in the box: every target is still checked exactly
+; as when it is added by hand (IsAllowedTarget), and nothing is saved
+; until a name is given.
+SmartAdd() {
+    global allowCapture, privateTyping, prefsPath
+    hwnd := WinExist("A")
+    cls  := ""
+    pid  := 0
+    try cls := WinGetClass("ahk_id " . hwnd)
+    try pid := WinGetPID("ahk_id " . hwnd)
+
+    ; One of this script's own windows is in front: nothing to look at
+    if (!hwnd || pid = ProcessExist())
+        return ShowAddChooser()
+
+    ; 1. File Explorer: ask Explorer what is selected
+    if (cls = "CabinetWClass" || cls = "ExploreWClass") {
+        paths := ExplorerSelection(hwnd)
+        if (paths.Length > 1) {
+            MsgBox("More than one item is selected.`n`n" .
+                   "Select just one file or folder, then press Alt+X.",
+                   "Add a Shortcut", "Iconi")
+            return
+        }
+        if (paths.Length = 1)
+            return AddFromPath(paths[1])
+        return ShowAddChooser()
+    }
+
+    ; 2. Highlighted text (or a file on the desktop): needs Copy
+    if (!allowCapture || privateTyping)
+        return ShowAddChooser()
+    warned := "0"
+    try warned := IniRead(prefsPath, "Privacy", "CaptureWarned", "0")
+    if (warned != "1") {
+        msg := "Alt+X looks for highlighted text with the other app's normal Copy, "
+        msg .= "the same as Alt+C.`n`n"
+        msg .= "Windows clipboard history (Win+V), cloud clipboard and clipboard "
+        msg .= "managers may keep a copy of it. Don't use it on confidential text "
+        msg .= "(passwords, account numbers, patient or client details).`n`n"
+        msg .= "Files selected in File Explorer never use the clipboard.`n`n"
+        msg .= "Let Alt+X and Alt+C copy highlighted text?"
+        if (MsgBox(msg, "Alt+X Uses the Clipboard", "YesNo Icon! Default2") != "Yes")
+            return ShowAddChooser()
+        try IniWrite("1", prefsPath, "Privacy", "CaptureWarned")
+        ; The question took the focus: give it back before copying
+        try {
+            WinActivate("ahk_id " . hwnd)
+            WinWaitActive("ahk_id " . hwnd, , 1)
+        }
+    }
+    sel := CopySelection(&isFiles)
+    if (Trim(sel, " `t`r`n") = "")
+        return ShowAddChooser()
+
+    if (isFiles) {                       ; e.g. a file selected on the desktop
+        paths := StrSplit(Trim(sel, "`r`n"), "`n", "`r")
+        if (paths.Length > 1) {
+            MsgBox("More than one item is selected.`n`n" .
+                   "Select just one file or folder, then press Alt+X.",
+                   "Add a Shortcut", "Iconi")
+            return
+        }
+        return AddFromPath(paths[1])
+    }
+
+    switch ClassifySelection(sel, &target) {
+        case "web":
+            return AddWebLauncher(target)
+        case "email":
+            r := MsgBox("You highlighted an email address:`n`n" . target . "`n`n" .
+                        "Yes = a shortcut that TYPES it`n" .
+                        "No = a shortcut that STARTS AN EMAIL to it",
+                        "Add a Shortcut", "YesNoCancel Iconi")
+            if (r = "Yes")
+                return ShowCaptureWindow(target)
+            if (r = "No")
+                return AddWebLauncher(target)
+            return
+        case "path":
+            return AddFromPath(target)
+        default:
+            return ShowCaptureWindow(sel)
+    }
+}
+
+; Copies the selection of the window in front and puts the old clipboard
+; back - the same rules as Alt+C: it is only put back if nothing else has
+; changed the clipboard in the meantime. Returns "" when nothing was
+; highlighted. isFiles = true when files were copied (desktop icons);
+; the text is then their paths, one per line.
+CopySelection(&isFiles) {
+    isFiles := false
+    clipSaved := ClipboardAll()
+    A_Clipboard := ""
+    seqCleared := DllCall("GetClipboardSequenceNumber", "UInt")
+    Send("^c")
+    ; A short wait: with nothing highlighted most apps copy nothing, and
+    ; the pick-the-kind window shouldn't keep you waiting
+    if (!ClipWait(1)) {
+        if (DllCall("GetClipboardSequenceNumber", "UInt") = seqCleared)
+            A_Clipboard := clipSaved
+        return ""
+    }
+    isFiles := DllCall("IsClipboardFormatAvailable", "UInt", 15)   ; CF_HDROP
+    text := A_Clipboard
+    seqCopied := DllCall("GetClipboardSequenceNumber", "UInt")
+    Sleep(50)                ; let the other app finish its Copy
+    if (DllCall("GetClipboardSequenceNumber", "UInt") = seqCopied)
+        A_Clipboard := clipSaved
+    return text
+}
+
+; What kind of shortcut highlighted text suggests: "web" (target = the
+; address), "email" (target = the address), "path" (target = an existing
+; file or folder) or "text"
+ClassifySelection(sel, &target) {
+    target := ""
+    t := Trim(sel, " `t`r`n")
+    ; Anything long or on several lines is text to type
+    if (StrLen(t) > 2048 || RegExMatch(t, "[\r\n]"))
+        return "text"
+    if (RegExMatch(t, "i)^(https?://|mailto:)\S+$")) {
+        target := t
+        return "web"
+    }
+    if (RegExMatch(t, "i)^www\.[^\s/.]+\.\S+$")) {
+        target := "https://" . t
+        return "web"
+    }
+    if (RegExMatch(t, "^[^@\s<>()\[\]:;,`"]+@[^@\s<>()\[\]:;,`"]+\.[A-Za-z]{2,}$")) {
+        target := t
+        return "email"
+    }
+    p := Trim(t, '"')
+    if (RegExMatch(p, "^(?:[A-Za-z]:\\|\\\\)") && FileExist(p)) {
+        target := p
+        return "path"
+    }
+    return "text"
+}
+
+; A path or address shown in a window's text: & would otherwise underline
+; the next letter instead of showing ("Tom & Jerry" -> "Tom _Jerry")
+NoMnemonic(t) {
+    return StrReplace(t, "&", "&&")
+}
+
+; Opens the right Add window for a file or folder
+AddFromPath(p) {
+    attr := FileExist(p)
+    if (attr = "") {
+        MsgBox("That item isn't a regular file or folder on this PC, so a shortcut " .
+               "can't open it.`n`n" . p, "Add a Shortcut", "Iconi")
+        return
+    }
+    if (InStr(attr, "D"))
+        return AddDocumentLauncher(p)
+    SplitPath(p, , , &ext)
+    ext := StrLower(ext)
+    ; An Internet shortcut (.url): use the web address inside it
+    if (ext = "url") {
+        url := ""
+        try url := Trim(IniRead(p, "InternetShortcut", "URL", ""))
+        if (url != "")
+            return AddWebLauncher(url)
+    }
+    if (ext = "exe" || ext = "lnk")
+        return AddNewLauncher(p)
+    return AddDocumentLauncher(p)
+}
+
+; The full paths of the items selected in a File Explorer window. Asks
+; Explorer itself (Shell.Application), so the clipboard isn't used.
+; Stops after 2: Alt+X adds one at a time.
+ExplorerSelection(hwnd) {
+    paths := []
+    ; Windows 11 tabs share one window: find the tab in front
+    activeTab := 0
+    try activeTab := ControlGetHwnd("ShellTabWindowClass1", "ahk_id " . hwnd)
+    try {
+        for w in ComObject("Shell.Application").Windows {
+            try {
+                if (w.HWND != hwnd)
+                    continue
+                if (activeTab) {
+                    ; SID_STopLevelBrowser, IID_IShellBrowser
+                    sb := ComObjQuery(w, "{4C96BE40-915C-11CF-99D3-00AA004AE837}",
+                                         "{000214E2-0000-0000-C000-000000000046}")
+                    thisTab := 0
+                    ComCall(3, sb, "Ptr*", &thisTab)     ; IOleWindow::GetWindow
+                    if (thisTab != activeTab)
+                        continue
+                }
+                for item in w.Document.SelectedItems {
+                    paths.Push(item.Path)
+                    if (paths.Length > 1)
+                        break
+                }
+                return paths
+            }
+        }
+    }
+    return paths
+}
+
+; Alt+X with nothing selected: pick what to add. The letters work on
+; their own (T, W, A, D, I, F) while this window is in front.
+ShowAddChooser() {
+    global allowCapture, privateTyping
+    g := Gui("+AlwaysOnTop +ToolWindow", "Add a Shortcut")
+    g.SetFont("s11", "Segoe UI")
+    hdr := g.Add("Text", "x14 y12 w392", "What do you want to add?")
+    hdr.SetFont("s11 Bold")
+    items := [
+        ["&Text you type often",  AddNewExpansion],
+        ["&Website or email",     AddWebLauncher],
+        ["&App",                  AddNewLauncher],
+        ["&Document or folder",   AddDocumentLauncher],
+        ["P&icture or GIF",       AddPictureShortcut],
+        ["&Form",                 AddFormShortcut]
+    ]
+    for i, it in items {
+        pos := (Mod(i, 2) = 1) ? "x14 y+8" : "x+12 yp"
+        g.Add("Button", pos . " w190 h40", it[1])
+            .OnEvent("Click", AddChooserPick.Bind(g, it[2]))
+    }
+    tip := (allowCapture && !privateTyping)
+        ? "Next time, highlight text or a web address, or select a file in File " .
+          "Explorer, before pressing Alt+X: it fills it in for you."
+        : "Next time, select a file in File Explorer before pressing Alt+X: it " .
+          "fills it in for you. (Highlighted text isn't read, because Alt+C " .
+          "capture is off or Type expansions directly is on.)"
+    g.SetFont("s9")
+    g.Add("Text", "x14 y+12 w392 cGray", tip)
+    g.SetFont("s10")
+    g.Add("Button", "x306 y+10 w100 h30", "Cancel").OnEvent("Click", (*) => g.Destroy())
+    g.OnEvent("Close",  (*) => g.Destroy())
+    g.OnEvent("Escape", (*) => g.Destroy())
+    g.Show("w420")
+}
+
+; Closes the pick window first, so the chosen Add window opens cleanly
+AddChooserPick(g, fn, *) {
+    g.Destroy()
+    SetTimer(fn, -100)
 }
 
 ;------------------------------------------------
@@ -3132,6 +3527,7 @@ ReviewImportedShortcut(n, total, sc, acts, txt) {
 ImportLauncherKind(val, &path, &args) {
     path := ""
     args := ""
+    SplitChromeTarget(val, &cEmail, &val)   ; v2.3.0: judge the address itself
     low  := StrLower(Trim(val))
     if (RegExMatch(low, "^(https://|mailto:)"))
         return ""
@@ -3919,6 +4315,15 @@ EditSelectedRow(lv, dataType, parentGui, searchCtrl, countCtrl) {
         gInline.Add("Button", "x284 y168 w156 h28", "&Replace Picture...")
             .OnEvent("Click", (*) => ReplacePictureIn(gInline, editVal, Trim(editSC.Value), created))
         by := 204
+    } else if (RegExMatch(oldTarget, "i)^\{chrome:[^{}]*\}https?://")
+               || (RegExMatch(oldTarget, "i)^https?://") && ChromeHasChoice())) {
+        ; v2.3.0: web launchers can open in a chosen Chrome profile. Shown
+        ; only when there is something to choose (Chrome with 2+ profiles,
+        ; one signed in), or one is already set (so it can be changed or
+        ; taken off) - people with one profile never see it.
+        gInline.Add("Button", "x120 y168 w156 h28", "Chrome &Profile...")
+            .OnEvent("Click", (*) => ChromeProfileIn(gInline, editVal, Trim(editSC.Value)))
+        by := 204
     }
     gInline.Add("Button", "x120 y" . by . " w100 h28", "&Save")
         .OnEvent("Click", (*) => SaveInlineEdit(false))
@@ -3996,6 +4401,8 @@ EditSelectedRow(lv, dataType, parentGui, searchCtrl, countCtrl) {
             return               ; the file wasn't saved - keep the window open
         gInline.Destroy()
         DeleteUnusedPictures(created)
+        if (!WarnIfNotLive(newShortcut, dataType = "launchers"))
+            return
         if (asNew)
             SavedNotice("Saved as New", newShortcut . " added (" . oldShortcut . " kept)")
         else
@@ -4230,6 +4637,8 @@ AppLaunchHelpRows() {
 LauncherLabel(target) {
     static known := Map("calc.exe", "Calculator", "ms-screenclip:", "Snip Tool")
     t := Trim(target)
+    if (SplitChromeTarget(t, &cEmail, &cUrl))       ; v2.3.0
+        return LauncherLabel(cUrl) . " (as " . cEmail . ")"
     if (known.Has(StrLower(t)))
         return known[StrLower(t)]
     if (RegExMatch(t, "i)^https?://(?:www\.)?([^/?#]+)", &m))
@@ -4347,6 +4756,7 @@ ShowFullHelp() {
         [holdKeysOn ? "HOLD KEYS  (on)" : "HOLD KEYS  (off - turn on in the tray menu)",
          HoldKeysHelpRows()],
         ["ADD NEW SHORTCUTS", [
+            [hk["AddAnything"],         "Add Anything (looks at what is selected)"],
             [hk["AddExpansion"],        "Add Text Expansion"],
             [hk["AddLauncher"],         "Add App Launcher"],
             [hk["AddDocumentLauncher"], "Add Document Launcher"],
@@ -4466,7 +4876,11 @@ MakeLaunchCallback(t, s) {
 }
 
 LoadLaunchers() {
-    global launcherPath, loadedLaunchers, registeredLaunchers, instantLaunchers
+    global launcherPath, loadedLaunchers, registeredLaunchers, instantLaunchers, lastSeenText
+    ; v2.3.0: old Double Tap / capital variants go off FIRST. Switched off
+    ; after the new shortcuts were on, an old variant with the same name as
+    ; a shortcut now (playy, Addr) turned that shortcut off until a reload.
+    UnregisterTriggerVariants()
     ; This prevents leaks when a shortcut is renamed in the file
     for sc, opts in registeredLaunchers {
         try Hotstring(opts . sc, , "Off")
@@ -4482,6 +4896,7 @@ LoadLaunchers() {
 
     try {
         content := FileRead(launcherPath, "UTF-8")
+        lastSeenText[launcherPath] := content
         count := 0
 
         for line in StrSplit(content, "`n", "`r") {
@@ -4530,6 +4945,435 @@ LoadLaunchers() {
 }
 
 ;------------------------------------------------
+; CHROME PROFILES (v2.3.0)
+;------------------------------------------------
+; A web launcher can open in one Chrome profile (a work and a personal
+; Google account, say). In launchers.ahk it is written:
+;   net9 {chrome:grunsten@gmail.com}https://app.netlify.com
+; The profile's EMAIL is stored, not Chrome's folder name ("Profile 1"):
+; folder numbers differ between PCs and can change. Each time the
+; launcher fires, the folder is looked up in Chrome's own "Local State"
+; file. If no profile is signed in with that email any more, nothing
+; opens (never the wrong account).
+; Safety: the address after the prefix gets the normal link checks
+; (https:// / http:// only here); the folder must be one Chrome lists, made
+; only of letters, digits, spaces, _ and -; and Chrome gets exactly two
+; things - --profile-directory and the address - never other flags.
+
+; True if the target starts with {chrome:...}. email and url are the
+; two parts (url = the whole target when there's no prefix).
+SplitChromeTarget(target, &email, &url) {
+    email := ""
+    url   := Trim(target)
+    if (!RegExMatch(url, "is)^\{chrome:([^{}]*)\}(.*)$", &m))
+        return false
+    email := Trim(m[1])
+    url   := Trim(m[2])
+    return true
+}
+
+; The email part must be a plain address (it is only compared, never run)
+IsSafeChromeEmail(e) {
+    return StrLen(e) <= 254
+        && RegExMatch(e, "^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+$")
+}
+
+; An address Chrome can take as one argument: http(s) only, no spaces,
+; quote marks or control characters (so it can't split into a flag)
+IsSafeChromeUrl(u) {
+    return StrLen(u) <= 2048
+        && RegExMatch(u, "i)^https?://[^\x00-\x20`"\x7F]+$")
+}
+
+; Chrome's profile folders are "Default", "Profile 1" ... Anything with
+; quotes, slashes, dots or other symbols is refused; so are Chrome's own
+; Guest and System profiles.
+IsSafeChromeFolder(f) {
+    if (f = "Guest Profile" || f = "System Profile")
+        return false
+    return RegExMatch(f, "^[A-Za-z0-9][A-Za-z0-9 _\-]{0,63}$") && SubStr(f, -1) != " "
+}
+
+ChromeUserDataDir() {
+    return EnvGet("LOCALAPPDATA") . "\Google\Chrome\User Data"
+}
+
+; Full path of chrome.exe, or "" if Chrome isn't installed. Windows'
+; App Paths entry first (where Chrome's installer registers itself), then
+; the usual install folders. Only a real file named chrome.exe counts.
+ChromeExe() {
+    cands := []
+    for , root in ["HKLM", "HKCU"] {
+        try cands.Push(RegRead(root . "\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe"))
+    }
+    for , base in [EnvGet("ProgramW6432"), EnvGet("ProgramFiles"), EnvGet("ProgramFiles(x86)"),
+                   EnvGet("LOCALAPPDATA")] {
+        if (base != "")
+            cands.Push(base . "\Google\Chrome\Application\chrome.exe")
+    }
+    for , p in cands {
+        p := Trim(Trim(p), '"')
+        if (!RegExMatch(p, "i)^[a-z]:\\[^%`"<>|*?]*\\chrome\.exe$"))
+            continue
+        attr := FileExist(p)
+        if (attr != "" && !InStr(attr, "D"))
+            return p
+    }
+    return ""
+}
+
+; Chrome's profiles from Local State: an Array of {folder, name, email}
+; (email "" = not signed in). err is "" or a short reason.
+; The list is kept until the file changes (time or size), so a launcher
+; doesn't read the whole file every time it fires.
+ChromeProfiles(&err) {
+    static cacheKey := "", cacheList := []
+    err  := ""
+    out  := []
+    file := ChromeUserDataDir() . "\Local State"
+    if (!FileExist(file)) {
+        err := "Chrome's profile list (Local State) wasn't found."
+        return out
+    }
+    try {
+        size := FileGetSize(file)
+        key  := FileGetTime(file, "M") . "|" . size
+        if (key = cacheKey)
+            return cacheList.Clone()
+        if (size > 20 * 1024 * 1024) {
+            err := "Chrome's profile list is too large to read."
+            return out
+        }
+        data := JsonParse(FileRead(file, "UTF-8"))
+    } catch Error as e {
+        err := "Chrome's profile list couldn't be read (" . e.Message . ")."
+        return out
+    }
+    if (!(data is Map) || !data.Has("profile") || !(data["profile"] is Map)
+        || !data["profile"].Has("info_cache") || !(data["profile"]["info_cache"] is Map)) {
+        err := "Chrome's profile list has no profiles in it."
+        return out
+    }
+    for folder, entry in data["profile"]["info_cache"] {
+        if (!IsSafeChromeFolder(folder) || !(entry is Map))
+            continue
+        name  := (entry.Has("name") && !IsObject(entry["name"])) ? Trim(String(entry["name"])) : ""
+        email := (entry.Has("user_name") && !IsObject(entry["user_name"])) ? Trim(String(entry["user_name"])) : ""
+        if (!IsSafeChromeEmail(email))
+            email := ""
+        out.Push({folder: folder, name: (name != "" ? name : folder), email: email})
+    }
+    cacheKey  := key
+    cacheList := out
+    return out.Clone()
+}
+
+; Opens url in the Chrome profile signed in as email
+LaunchInChrome(email, url) {
+    global config
+    fixHint := "`n`nTo change it, open Edit Shortcuts (" . HotkeyLabel(config["Hotkeys"]["ShowEditGUI"]) .
+               "), pick this launcher and click Chrome Profile..."
+    exe := ChromeExe()
+    if (exe = "") {
+        PlayFeedback("ErrorSound")
+        MsgBox("This launcher opens in Google Chrome as " . email . ", but Chrome isn't installed " .
+               "on this PC.`n`n" . url . fixHint, "Chrome Not Found", "Icon!")
+        return false
+    }
+    folder := ""
+    found  := ""                ; what this PC does have, for the message
+    shown  := 0
+    for , p in ChromeProfiles(&err) {
+        if (p.email != "" && p.email = email) {        ; = ignores upper/lower case
+            folder := p.folder
+            break
+        }
+        if (++shown <= 12)
+            found .= "`n   " . p.name . "  " . Chr(0xB7) . "  " .
+                     (p.email != "" ? p.email : "not signed in to Chrome")
+    }
+    if (folder = "" || !DirExist(ChromeUserDataDir() . "\" . folder)) {
+        PlayFeedback("ErrorSound")
+        ; v2.3.0: list the profiles this PC has, so a mix-up (another PC,
+        ; signed out, a different account) is plain at a glance
+        ; (Built step by step: in AutoHotkey a line that starts with "(" begins
+        ; a continuation section, which stopped v2.3.0 from loading.)
+        msg := "No Chrome profile on this PC is signed in as " . email . ", so nothing was "
+        msg .= "opened (rather than the wrong account).`n`n" . url
+        if (found != "") {
+            msg .= "`n`nChrome profiles on this PC:" . found
+            if (shown > 12)
+                msg .= "`n   ...and " . (shown - 12) . " more"
+        }
+        if (err != "")
+            msg .= "`n`n" . err
+        msg .= "`n`nUsing more than one PC? Sign in to Chrome as " . email . " on this one too "
+        msg .= "(chrome://settings/people), and this shortcut works here as well." . fixHint
+        MsgBox(msg, "Chrome Profile Not Found", "Icon!")
+        return false
+    }
+    Run('"' . exe . '" --profile-directory="' . folder . '" "' . url . '"')
+    return true
+}
+
+; "Open in which Chrome profile?" window. current = the email saved now
+; ("" = whichever is open). Returns {ok: false} for Cancel, else
+; {ok: true, email: ""} (whichever is open) or {ok: true, email: "..."}.
+; With quiet, returns {ok: true, email: current} without a window when
+; there's nothing to choose (Chrome missing, or fewer than 2 profiles).
+PickChromeProfile(shortcut, current := "", owner := "", quiet := false) {
+    profiles := ChromeProfiles(&err)
+    signed   := []
+    unsigned := 0
+    for , p in profiles {
+        if (p.email != "")
+            signed.Push(p)
+        else
+            unsigned++
+    }
+    if (ChromeExe() = "" || profiles.Length < 2 || signed.Length = 0) {
+        if (quiet)
+            return {ok: true, email: current}
+        why := (ChromeExe() = "") ? "Google Chrome isn't installed on this PC."
+             : (profiles.Length = 0) ? "No Chrome profiles were found." . (err != "" ? "`n" . err : "")
+             : (signed.Length = 0) ? "None of Chrome's profiles is signed in to a Google account."
+             : "Chrome has only one profile on this PC, so there's nothing to choose."
+        if (IsObject(owner))
+            owner.Opt("+OwnDialogs")
+        if (current != "") {
+            ; Let a saved profile be taken off even when there's no choice
+            if (MsgBox(why . "`n`nThis launcher is set to open as " . current . ". Take that off, " .
+                       "so it opens in whichever Chrome profile is open?", "Chrome Profile",
+                       "YesNo Iconi") = "Yes")
+                return {ok: true, email: ""}
+            return {ok: false}
+        }
+        MsgBox(why, "Chrome Profile", "Iconi")
+        return {ok: false}
+    }
+    items  := ["Whichever Chrome profile is open (as before)"]
+    emails := [""]
+    sel    := 1
+    for , p in signed {
+        items.Push(p.name . "   " . Chr(0xB7) . "   " . p.email)
+        emails.Push(p.email)
+        if (current != "" && p.email = current)
+            sel := items.Length
+    }
+    if (current != "" && sel = 1) {
+        ; Saved, but not signed in on this PC: offer to keep it as it is
+        items.Push(current . "   (not signed in on this PC - keep it)")
+        emails.Push(current)
+        sel := items.Length
+    }
+
+    res := {ok: false, email: current}
+    g := Gui("+AlwaysOnTop" . (IsObject(owner) ? " +Owner" . owner.Hwnd : ""), "Chrome Profile - " . shortcut)
+    g.SetFont("s10", "Segoe UI")
+    hdr := g.Add("Text", "x12 y12 w476", "Open '" . shortcut . "' in which Chrome profile?")
+    hdr.SetFont("s10 Bold")
+    lb := g.Add("ListBox", "x12 y40 w476 r" . Min(items.Length, 10) . " Choose" . sel, items)
+    lb.OnEvent("DoubleClick", Done)
+    note := "The site opens already signed in to that account - no signing out and back in."
+    if (unsigned > 0)
+        note .= "`nProfiles not signed in to Google aren't listed (" . unsigned . ")."
+    ; Where the list comes from, said plainly (Robert, 2026-11-27)
+    note .= "`n`nThis list comes from Chrome's own profile list on this PC. MultiShortcuts only " .
+            "reads it: nothing is sent anywhere, Chrome isn't changed, and your passwords, " .
+            "history and cookies are never opened."
+    y := 48 + Min(items.Length, 10) * 20
+    g.Add("Text", "x12 y" . y . " w476 h100 cGray", note)
+    g.Add("Button", "x12 y" . (y + 108) . " w110 h30 Default", "OK").OnEvent("Click", Done)
+    g.Add("Button", "x130 y" . (y + 108) . " w110 h30", "Cancel").OnEvent("Click", (*) => g.Destroy())
+    g.OnEvent("Escape", (*) => g.Destroy())
+    g.OnEvent("Close",  (*) => g.Destroy())
+    hwnd := g.Hwnd
+    g.Show("w500 h" . (y + 150))
+    lb.Focus()
+    WinWaitClose("ahk_id " . hwnd)
+    return res
+
+    Done(*) {
+        i := lb.Value
+        if (i >= 1 && i <= emails.Length) {
+            res.ok    := true
+            res.email := emails[i]
+        }
+        g.Destroy()
+    }
+}
+
+; True when Chrome is installed with 2+ profiles and at least one is
+; signed in, i.e. when asking "which profile?" makes sense
+ChromeHasChoice() {
+    if (ChromeExe() = "")
+        return false
+    profiles := ChromeProfiles(&err)
+    if (profiles.Length < 2)
+        return false
+    for , p in profiles {
+        if (p.email != "")
+            return true
+    }
+    return false
+}
+
+; Puts the chosen profile on (or takes it off) a web address
+WithChromeProfile(url, email) {
+    return (email != "") ? "{chrome:" . email . "}" . url : url
+}
+
+; Edit window button: change the Chrome profile of the target in editCtrl
+ChromeProfileIn(gWin, editCtrl, shortcut) {
+    gWin.Opt("+OwnDialogs")
+    SplitChromeTarget(Trim(editCtrl.Value), &email, &url)
+    if (!RegExMatch(url, "i)^https?://")) {
+        MsgBox("A Chrome profile can be chosen for a web address (https://...) only.",
+               "Chrome Profile", "Iconi")
+        return
+    }
+    pick := PickChromeProfile(shortcut, email, gWin)
+    if (pick.ok)
+        editCtrl.Value := WithChromeProfile(url, pick.email)
+}
+
+;------------------------------------------------
+; JSON (read only) - for Chrome's Local State file
+;------------------------------------------------
+; Objects become Maps, arrays Arrays, true/false 1/0, null "". Throws on
+; anything that isn't valid JSON. Nesting is limited to 64 levels.
+JsonParse(txt) {
+    s := {t: txt, p: 1}
+    if (SubStr(txt, 1, 1) = Chr(0xFEFF))
+        s.p := 2
+    v := JsonValue(s, 0)
+    JsonWs(s)
+    if (s.p <= StrLen(s.t))
+        throw Error("extra text at " . s.p)
+    return v
+}
+
+JsonWs(s) {
+    if (RegExMatch(s.t, "\G[ \t\r\n]+", &m, s.p))
+        s.p += m.Len
+}
+
+JsonValue(s, depth) {
+    if (depth > 64)
+        throw Error("nested too deeply")
+    JsonWs(s)
+    c := SubStr(s.t, s.p, 1)
+    if (c = "{") {
+        obj := Map()
+        s.p++
+        JsonWs(s)
+        if (SubStr(s.t, s.p, 1) = "}") {
+            s.p++
+            return obj
+        }
+        loop {
+            JsonWs(s)
+            if (SubStr(s.t, s.p, 1) != '"')
+                throw Error("expected a name at " . s.p)
+            k := JsonString(s)
+            JsonWs(s)
+            if (SubStr(s.t, s.p, 1) != ":")
+                throw Error("expected : at " . s.p)
+            s.p++
+            obj[k] := JsonValue(s, depth + 1)
+            JsonWs(s)
+            c := SubStr(s.t, s.p, 1)
+            s.p++
+            if (c = "}")
+                return obj
+            if (c != ",")
+                throw Error("expected , or } at " . (s.p - 1))
+        }
+    }
+    if (c = "[") {
+        arr := []
+        s.p++
+        JsonWs(s)
+        if (SubStr(s.t, s.p, 1) = "]") {
+            s.p++
+            return arr
+        }
+        loop {
+            arr.Push(JsonValue(s, depth + 1))
+            JsonWs(s)
+            c := SubStr(s.t, s.p, 1)
+            s.p++
+            if (c = "]")
+                return arr
+            if (c != ",")
+                throw Error("expected , or ] at " . (s.p - 1))
+        }
+    }
+    if (c = '"')
+        return JsonString(s)
+    if (RegExMatch(s.t, "\G-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?", &m, s.p) && m.Len > 0) {
+        s.p += m.Len
+        return Number(m[0])
+    }
+    for word, val in Map("true", 1, "false", 0, "null", "") {
+        if (SubStr(s.t, s.p, StrLen(word)) == word) {
+            s.p += StrLen(word)
+            return val
+        }
+    }
+    throw Error("unexpected text at " . s.p)
+}
+
+JsonString(s) {
+    ; possessive (++ *+): long values don't use up the regex engine's stack
+    if (!RegExMatch(s.t, '\G"((?:[^"\\\x00-\x1F]++|\\.)*+)"', &m, s.p))
+        throw Error("bad text value at " . s.p)
+    s.p += m.Len
+    raw := m[1]
+    if (!InStr(raw, "\"))
+        return raw
+    out := ""
+    i := 1
+    n := StrLen(raw)
+    while (i <= n) {
+        c := SubStr(raw, i, 1)
+        if (c != "\") {
+            out .= c
+            i++
+            continue
+        }
+        e := SubStr(raw, i + 1, 1)
+        i += 2
+        switch e, true {
+            case '"', "\", "/": out .= e
+            case "b": out .= "`b"
+            case "f": out .= Chr(12)
+            case "n": out .= "`n"
+            case "r": out .= "`r"
+            case "t": out .= "`t"
+            case "u":
+                hex := SubStr(raw, i, 4)
+                if (!RegExMatch(hex, "^[0-9A-Fa-f]{4}$"))
+                    throw Error("bad \u escape")
+                code := Integer("0x" . hex)
+                i += 4
+                ; A surrogate pair (emoji and the like) makes one character
+                if (code >= 0xD800 && code <= 0xDBFF
+                    && RegExMatch(SubStr(raw, i, 6), "^\\u([Dd][C-Fc-f][0-9A-Fa-f]{2})$", &lo)) {
+                    code := 0x10000 + ((code - 0xD800) << 10) + (Integer("0x" . lo[1]) - 0xDC00)
+                    i += 6
+                } else if (code >= 0xD800 && code <= 0xDFFF) {
+                    code := 0xFFFD          ; a lone half: replacement character
+                }
+                out .= (code = 0) ? "" : Chr(code)
+            default:
+                throw Error("bad escape \" . e)
+        }
+    }
+    return out
+}
+
+;------------------------------------------------
 ; LAUNCH TARGET
 ;------------------------------------------------
 LaunchTarget(target, shortcut := "") {
@@ -4541,7 +5385,11 @@ LaunchTarget(target, shortcut := "") {
         TrackUsage(shortcut, "launcher")
 
     try {
-        if (RegExMatch(target, "i)^[a-z][a-z0-9+.\-]+:")) {
+        if (SplitChromeTarget(target, &cEmail, &cUrl)) {
+            ; v2.3.0: open in the Chrome profile signed in as cEmail
+            if (!LaunchInChrome(cEmail, cUrl))
+                return
+        } else if (RegExMatch(target, "i)^[a-z][a-z0-9+.\-]+:")) {
             ; Web link, email or protocol handler
             Run(target)
         } else {
@@ -6251,7 +7099,8 @@ ResolvePlaceholders(text, depth := 0) {
 }
 
 LoadTextExpansions() {
-    global textExpansionPath, loadedExpansions, registeredExpansions, instantExpansions
+    global textExpansionPath, loadedExpansions, registeredExpansions, instantExpansions, lastSeenText
+    UnregisterTriggerVariants()       ; v2.3.0: first - see LoadLaunchers
     ; Disable previously registered hotstrings using stored options
     for sc, opts in registeredExpansions {
         try Hotstring(opts . sc, , "Off")
@@ -6263,6 +7112,7 @@ LoadTextExpansions() {
         return
     try {
         content := FileRead(textExpansionPath, "UTF-8")
+        lastSeenText[textExpansionPath] := content
         for line in StrSplit(content, "`n", "`r") {
             ; Only leading space is trimmed: trailing spaces belong to the
             ; expansion (the editor keeps them on purpose)
@@ -6719,9 +7569,7 @@ AlmostAutoMatch(shortcut) {
 RegisterTriggerVariants() {
     global registeredVariants, loadedExpansions, loadedLaunchers
     global registeredExpansions, registeredLaunchers, autoTrig
-    for str, opts in registeredVariants
-        try Hotstring(opts . str, , "Off")
-    registeredVariants := Map()
+    UnregisterTriggerVariants()
     if (!autoTrig["DoubleTap"] && !autoTrig["AutoCap"])
         return
     taken := Map()
@@ -6750,6 +7598,20 @@ RegisterTriggerVariants() {
             }
         }
     }
+}
+
+; Switches off every Double Tap / capital variant. Never turns off a
+; shortcut of the same name that is registered now (that would leave it
+; dead until a reload).
+UnregisterTriggerVariants() {
+    global registeredVariants, registeredLaunchers, registeredExpansions
+    for str, opts in registeredVariants {
+        if ((registeredLaunchers.Has(str) && registeredLaunchers[str] = opts)
+            || (registeredExpansions.Has(str) && registeredExpansions[str] = opts))
+            continue
+        try Hotstring(opts . str, , "Off")
+    }
+    registeredVariants := Map()
 }
 
 AddTriggerVariant(str, opts, isText, val, sc, cap, taken) {
@@ -6854,6 +7716,30 @@ AutoTriggerHelpText() {
     msg .= "Swipe 2-letter is a phone-only trigger. Each of these can be turned off`n"
     msg .= "here: tray menu > Settings > Shortcut Triggers."
     return msg
+}
+
+; True once: the first start of v2.4.0 or later (a new install counts as
+; seen - its Quick Start lists Alt+X)
+TakeAltXNewsFlag() {
+    global prefsPath
+    try {
+        if (IniRead(prefsPath, "Mode", "AltXNews", "0") = "1")
+            return false
+        IniWrite("1", prefsPath, "Mode", "AltXNews")
+        return true
+    }
+    return false
+}
+
+ShowAltXNews() {
+    msg := "NEW in " . appVersion . ": Alt+X adds any kind of shortcut.`n`n"
+    msg .= "Select something first, then press Alt+X (or Caps Lock + X):`n`n"
+    msg .= "   A file or folder in File Explorer  ->  a shortcut that opens it`n"
+    msg .= "   A highlighted web address  ->  a shortcut that opens the website`n"
+    msg .= "   Other highlighted text  ->  a shortcut that types it`n"
+    msg .= "   Nothing selected  ->  pick what to add`n`n"
+    msg .= "Alt+T, Alt+A, Alt+W, Alt+D and Alt+C still work as before."
+    MsgBox(msg, "What's New in MultiShortcuts Pro " . appVersion, "Iconi")
 }
 
 ShowAutoTriggerNews() {
@@ -7075,7 +7961,7 @@ LoadHoldKeysPrefs() {
         sp := IniRead(prefsPath, "HoldKeys", "SpaceSymbols", "0")
         spaceSymOn := (sp = "1" || sp = "shift")
         spaceMode  := (sp = "shift") ? "shift" : "symbols"
-        sms := IniRead(prefsPath, "HoldKeys", "SpaceMs", "250")
+        sms := IniRead(prefsPath, "HoldKeys", "SpaceMs", "350")
         if (IsInteger(sms) && sms >= 150 && sms <= 1000)
             spaceSymMs := Integer(sms)
     }
@@ -7209,6 +8095,8 @@ BuildSpaceMenu() {
     spaceSubMenu.Add(spaceItemOff,   (*) => SetSpaceMode("off"))
     spaceSubMenu.Add(spaceItemSym,   (*) => SetSpaceMode("symbols"))
     spaceSubMenu.Add(spaceItemShift, (*) => SetSpaceMode("shift"))
+    spaceSubMenu.Add()
+    spaceSubMenu.Add("How long to hold Space...", SetSpaceHoldTime)
     MarkSpaceMenu()
     return spaceSubMenu
 }
@@ -7589,6 +8477,27 @@ SetHoldKeysTime(*) {
     holdKeysMs := Integer(v)
     try IniWrite(holdKeysMs, prefsPath, "HoldKeys", "HoldMs")
     TrayTip("Hold Keys Timing", "Hold time set to " . holdKeysMs . " ms.", "Iconi")
+}
+
+; v2.4.0: how long Space must be held alone before it gives symbols or
+; Shift. Saved in prefs.ini [HoldKeys] SpaceMs (150 to 1000).
+SetSpaceHoldTime(*) {
+    global spaceSymMs, prefsPath
+    IB := InputBox("How long Space must be held (with no other key) before it gives`n" .
+                   "symbols or Shift, in milliseconds (1000 = one second).`n`n" .
+                   "Getting symbols you didn't mean? Make it longer.`n" .
+                   "Default 350.  Allowed 150 to 1000.",
+                   "Space Bar Hold Time", "w400 h200", spaceSymMs)
+    if (IB.Result = "Cancel")
+        return
+    v := Trim(IB.Value)
+    if (!IsInteger(v) || v < 150 || v > 1000) {
+        MsgBox("Please enter a whole number from 150 to 1000.", "Space Bar Hold Time", "Icon!")
+        return
+    }
+    spaceSymMs := Integer(v)
+    try IniWrite(spaceSymMs, prefsPath, "HoldKeys", "SpaceMs")
+    TrayTip("Space Bar Hold Time", "Space hold time set to " . spaceSymMs . " ms.", "Iconi")
 }
 
 ; key = the physical key or button, tapKey = what a tap types (default: key)
