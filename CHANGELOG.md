@@ -14,7 +14,10 @@
 
 ### Changed
 - **The space bar waits a little longer.** With **Hold for symbols** or **Hold for Shift** on, Space must now be held on its own for about a third of a second (350 ms, was 250 ms) before it gives a symbol or Shift, so a thumb resting on Space no longer types symbols by accident. To change it: tray menu → **Settings → Space bar → How long to hold Space...** (150 to 1000 ms), or **How long to hold Space...** on the Alt+O screen. A time you set yourself is kept.
-- Alt+T, Alt+A, Alt+W, Alt+D and Alt+C work exactly as before. Help (Alt+H) and the Quick Start list Alt+X first.
+- Alt+T, Alt+A, Alt+W, Alt+D and Alt+C work exactly as before.
+
+### Fixed
+- The last v2.3.0 build stopped with "Error: Invalid option" when it started (line 4788, the "Chrome Profile Not Found" message). That message is now built in a way AutoHotkey reads correctly. Help (Alt+H) and the Quick Start list Alt+X first.
 
 ### Security and privacy
 - Highlighted text can only be read with the other program's normal Copy, so Alt+X follows Alt+C's rules: if Alt+C capture is off, or **Type expansions directly** is on, Alt+X never copies and opens the pick window instead. The first time, it asks before copying (one answer covers Alt+X and Alt+C). The old clipboard is put back afterwards, unless something else changed it in the meantime.

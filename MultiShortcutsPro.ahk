@@ -5096,14 +5096,20 @@ LaunchInChrome(email, url) {
         PlayFeedback("ErrorSound")
         ; v2.3.0: list the profiles this PC has, so a mix-up (another PC,
         ; signed out, a different account) is plain at a glance
-        MsgBox("No Chrome profile on this PC is signed in as " . email . ", so nothing was " .
-               "opened (rather than the wrong account).`n`n" . url .
-               (found != "" ? "`n`nChrome profiles on this PC:" . found .
-                   (shown > 12 ? "`n   ...and " . (shown - 12) . " more" : "") : "") .
-               (err != "" ? "`n`n" . err : "") .
-               "`n`nUsing more than one PC? Sign in to Chrome as " . email . " on this one too " .
-               "(chrome://settings/people), and this shortcut works here as well." .
-               fixHint, "Chrome Profile Not Found", "Icon!")
+        ; (Built step by step: in AutoHotkey a line that starts with "(" begins
+        ; a continuation section, which stopped v2.3.0 from loading.)
+        msg := "No Chrome profile on this PC is signed in as " . email . ", so nothing was "
+        msg .= "opened (rather than the wrong account).`n`n" . url
+        if (found != "") {
+            msg .= "`n`nChrome profiles on this PC:" . found
+            if (shown > 12)
+                msg .= "`n   ...and " . (shown - 12) . " more"
+        }
+        if (err != "")
+            msg .= "`n`n" . err
+        msg .= "`n`nUsing more than one PC? Sign in to Chrome as " . email . " on this one too "
+        msg .= "(chrome://settings/people), and this shortcut works here as well." . fixHint
+        MsgBox(msg, "Chrome Profile Not Found", "Icon!")
         return false
     }
     Run('"' . exe . '" --profile-directory="' . folder . '" "' . url . '"')
