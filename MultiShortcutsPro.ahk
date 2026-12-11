@@ -2,7 +2,7 @@
 #SingleInstance Force
 
 ;================================================
-; MULTISHORTCUTS PRO v2.2.4 - 2026
+; MULTISHORTCUTS PRO v2.3.0 - 2026
 ; STARTER & FULL MODES - ; / ` / = SHORTCUT FAMILIES
 ;================================================
 ; © GnuKey LLC
@@ -164,6 +164,19 @@
 ; v2.2.4 (2026-11-23):
 ;   - "GIF" in the picture buttons and menu (Add Picture or GIF), so
 ;     people know a moving GIF is possible before they start
+; v2.3.0 (2026-11-27):
+;   - web launchers can open in a chosen Chrome profile (work and personal
+;     Google accounts): Add Website asks "Open in which Chrome profile?"
+;     when Chrome has 2+ profiles; Edit Shortcuts has Chrome Profile...
+;     Saved as {chrome:email}https://... - the email, not Chrome's folder
+;     name, which differs between PCs. If no profile is signed in with that
+;     email, nothing opens (never the wrong account).
+;   - fixed: an edited shortcut could do nothing until a manual reload.
+;     The file watcher now compares the file's text (OneDrive/antivirus
+;     touching the time no longer restarts the script) and reloads only
+;     the shortcut files in place; old Double Tap/capital variants are
+;     switched off before the new shortcuts go on; every save checks the
+;     shortcut is really on and says so if not.
 ;================================================
 ; HOTKEYS:
 ;   Alt+T  Add Text Expansion
@@ -192,7 +205,7 @@
 ;------------------------------------------------
 ; Version shown in every window title, tray tip and the tray tooltip.
 ; Change it here only.
-global appVersion := "2.2.4"
+global appVersion := "2.3.0"
 
 global config := Map(
     "Hotkeys", Map(
@@ -393,6 +406,7 @@ global mouseItemCtrl     := "Click = `;, hold = Ctrl   (like the semicolon)"
 global lastLauncherMod := 0
 global lastExpMod := 0
 global lastReload      := 0
+global lastSeenText    := Map()   ; v2.3.0: path -> text last loaded or saved here
 
 CheckFileTimes() {
     global launcherPath, textExpansionPath, lastLauncherMod, lastExpMod, lastReload
@@ -420,18 +434,44 @@ CheckFileTimes() {
         } catch {
             return  ; File still busy - skip this cycle, will retry on next poll
         }
+        ; v2.3.0: judged by what the file SAYS, not only its time. OneDrive
+        ; or a virus scanner can touch the time after the script's own save,
+        ; which used to restart the whole script - and while it restarted,
+        ; no shortcut worked.
+        changedL := tLauncher > lastLauncherMod && FileChangedOutside(launcherPath)
+        changedE := tExp > lastExpMod && FileChangedOutside(textExpansionPath)
+        if (!changedL && !changedE) {
+            lastLauncherMod := tLauncher
+            lastExpMod      := tExp
+            return
+        }
         ; Don't reload while one of this script's windows is open - it would
         ; wipe unsaved input. The times aren't recorded yet, so the change
         ; is picked up on a later check once the window is closed.
-        if (!WinExist("ahk_class AutoHotkeyGUI ahk_pid " . DllCall("GetCurrentProcessId"))) {
-            lastLauncherMod := tLauncher
-            lastExpMod      := tExp
-            lastReload      := A_TickCount
-            TrayTip("File Change Detected",
-                    "Shortcuts file modified externally.`nReloading in 2 seconds...", "Iconi")
-            SetTimer(ReloadScriptSilent, -2000)
-        }
+        if (WinExist("ahk_class AutoHotkeyGUI ahk_pid " . DllCall("GetCurrentProcessId")))
+            return
+        lastLauncherMod := tLauncher
+        lastExpMod      := tExp
+        lastReload      := A_TickCount
+        ; v2.3.0: the shortcut files are read again in place (the same as
+        ; after a save in Edit Shortcuts) instead of restarting the script,
+        ; so shortcuts keep working the whole time
+        if (changedL)
+            LoadLaunchers()
+        if (changedE)
+            LoadTextExpansions()
+        TrayTip("Shortcuts Reloaded", "Reloaded shortcuts after an outside edit.", "Iconi")
     }
+}
+
+; True if the file's text differs from what this script last loaded or
+; saved (an unreadable file counts as changed, so it is retried)
+FileChangedOutside(path) {
+    global lastSeenText
+    try text := FileRead(path, "UTF-8")
+    catch
+        return true
+    return !(lastSeenText.Has(path) && lastSeenText[path] == text)
 }
 
 ReloadScriptSilent() {
@@ -1366,6 +1406,8 @@ SaveEntry(filePath, shortcut, target, reloadFn, successTitle, successMsg, instan
             LoadLaunchers()
         }
         reloadFn.Call()
+        if (!WarnIfNotLive(shortcut, filePath = launcherPath))
+            return true          ; saved - the warning says why it isn't on yet
         if (!otherOk) {
             PlayFeedback("ErrorSound")
             MsgBox("'" . shortcut . "' was saved, but the old " . otherKind .
@@ -1406,6 +1448,21 @@ RewriteFile(filePath, dataMap, headerComment, instSet := "") {
     return true
 }
 
+; v2.3.0: after a save, check the shortcut really is switched on. If it
+; isn't, say so (once) instead of leaving a shortcut that silently does
+; nothing until a reload.
+WarnIfNotLive(name, isLauncher) {
+    global registeredLaunchers, registeredExpansions, config
+    if ((isLauncher ? registeredLaunchers : registeredExpansions).Has(name))
+        return true
+    PlayFeedback("ErrorSound")
+    MsgBox("'" . name . "' was saved, but it could not be switched on, so typing it " .
+           "won't do anything yet.`n`nReload MultiShortcuts (" .
+           HotkeyLabel(config["Hotkeys"]["ReloadScript"]) . ", or right-click the tray icon " .
+           "> Reload) and try it again.", "Saved - Not Switched On", "Icon!")
+    return false
+}
+
 ; Success notice for a save - with a warning added if the automatic
 ; backup failed, so a missing backup is never hidden behind "saved"
 SavedNotice(title, msg) {
@@ -1431,7 +1488,7 @@ SavedNotice(title, msg) {
 ; Returns "" on success (or when nothing needed changing), otherwise the
 ; reason it failed. On failure the original file is left as it was.
 ReplaceFileSafely(filePath, newContent, backup := 0) {
-    global backupFailedFile
+    global backupFailedFile, lastSeenText
     lockPath := filePath . ".lock"
     tempPath := filePath . ".tmp"
     backPath := filePath . ".bak"
@@ -1468,6 +1525,7 @@ ReplaceFileSafely(filePath, newContent, backup := 0) {
                 throw Error("Windows could not replace the file (error " . A_LastError . ")")
         }
         try FileDelete(backPath)
+        lastSeenText[filePath] := newContent    ; our own save is never an "outside edit"
         MarkOwnWrite()
         return ""
     } catch Error as err {
@@ -1725,6 +1783,25 @@ IsAllowedTarget(target, action := "add", depth := 0, keepScheme := "") {
         return false
     }
 
+    ; v2.3.0: {chrome:email}https://... = open in that Chrome profile. The
+    ; email must be a plain address and the rest a web address, which then
+    ; gets every normal link check below.
+    if (SubStr(cleaned, 1, 8) = "{chrome:") {
+        if (!SplitChromeTarget(raw, &cEmail, &cUrl) || !IsSafeChromeEmail(cEmail)) {
+            MsgBox("The Chrome profile part of this launcher isn't valid. It must look like`n" .
+                   "   {chrome:name@example.com}https://example.com`n`n" . raw,
+                   "Security Block", "Icon!")
+            return false
+        }
+        if (!IsSafeChromeUrl(cUrl)) {
+            MsgBox("A Chrome profile can only be set for a web address (https://...) " .
+                   "with no spaces or quote marks in it.`n`n" . raw,
+                   "Security Block", "Icon!")
+            return false
+        }
+        return IsAllowedTarget(cUrl, action, depth, keepScheme)
+    }
+
     ; ftp:// isn't used by any feature and is unencrypted: refused for new
     ; and imported launchers. One that is already saved still works.
     if (RegExMatch(cleaned, "^ftp://")) {
@@ -1944,6 +2021,14 @@ AddWebLauncher() {
     }
     if (!IsAllowedTarget(target, "add", 0, keep))
         return
+    ; v2.3.0: a web address can open in a chosen Chrome profile. Asked only
+    ; when Chrome has two or more profiles and one is signed in to Google.
+    if (RegExMatch(target, "i)^https?://") && IsSafeChromeUrl(target)) {
+        pick := PickChromeProfile(shortcut, "", "", true)
+        if (!pick.ok)
+            return
+        target := WithChromeProfile(target, pick.email)
+    }
     SaveEntry(launcherPath, shortcut, target, LoadLaunchers,
               "Web Launcher Added", "'" . shortcut . "' saved", instant)
 }
@@ -3132,6 +3217,7 @@ ReviewImportedShortcut(n, total, sc, acts, txt) {
 ImportLauncherKind(val, &path, &args) {
     path := ""
     args := ""
+    SplitChromeTarget(val, &cEmail, &val)   ; v2.3.0: judge the address itself
     low  := StrLower(Trim(val))
     if (RegExMatch(low, "^(https://|mailto:)"))
         return ""
@@ -3919,6 +4005,15 @@ EditSelectedRow(lv, dataType, parentGui, searchCtrl, countCtrl) {
         gInline.Add("Button", "x284 y168 w156 h28", "&Replace Picture...")
             .OnEvent("Click", (*) => ReplacePictureIn(gInline, editVal, Trim(editSC.Value), created))
         by := 204
+    } else if (RegExMatch(oldTarget, "i)^\{chrome:[^{}]*\}https?://")
+               || (RegExMatch(oldTarget, "i)^https?://") && ChromeHasChoice())) {
+        ; v2.3.0: web launchers can open in a chosen Chrome profile. Shown
+        ; only when there is something to choose (Chrome with 2+ profiles,
+        ; one signed in), or one is already set (so it can be changed or
+        ; taken off) - people with one profile never see it.
+        gInline.Add("Button", "x120 y168 w156 h28", "Chrome &Profile...")
+            .OnEvent("Click", (*) => ChromeProfileIn(gInline, editVal, Trim(editSC.Value)))
+        by := 204
     }
     gInline.Add("Button", "x120 y" . by . " w100 h28", "&Save")
         .OnEvent("Click", (*) => SaveInlineEdit(false))
@@ -3996,6 +4091,8 @@ EditSelectedRow(lv, dataType, parentGui, searchCtrl, countCtrl) {
             return               ; the file wasn't saved - keep the window open
         gInline.Destroy()
         DeleteUnusedPictures(created)
+        if (!WarnIfNotLive(newShortcut, dataType = "launchers"))
+            return
         if (asNew)
             SavedNotice("Saved as New", newShortcut . " added (" . oldShortcut . " kept)")
         else
@@ -4230,6 +4327,8 @@ AppLaunchHelpRows() {
 LauncherLabel(target) {
     static known := Map("calc.exe", "Calculator", "ms-screenclip:", "Snip Tool")
     t := Trim(target)
+    if (SplitChromeTarget(t, &cEmail, &cUrl))       ; v2.3.0
+        return LauncherLabel(cUrl) . " (as " . cEmail . ")"
     if (known.Has(StrLower(t)))
         return known[StrLower(t)]
     if (RegExMatch(t, "i)^https?://(?:www\.)?([^/?#]+)", &m))
@@ -4466,7 +4565,11 @@ MakeLaunchCallback(t, s) {
 }
 
 LoadLaunchers() {
-    global launcherPath, loadedLaunchers, registeredLaunchers, instantLaunchers
+    global launcherPath, loadedLaunchers, registeredLaunchers, instantLaunchers, lastSeenText
+    ; v2.3.0: old Double Tap / capital variants go off FIRST. Switched off
+    ; after the new shortcuts were on, an old variant with the same name as
+    ; a shortcut now (playy, Addr) turned that shortcut off until a reload.
+    UnregisterTriggerVariants()
     ; This prevents leaks when a shortcut is renamed in the file
     for sc, opts in registeredLaunchers {
         try Hotstring(opts . sc, , "Off")
@@ -4482,6 +4585,7 @@ LoadLaunchers() {
 
     try {
         content := FileRead(launcherPath, "UTF-8")
+        lastSeenText[launcherPath] := content
         count := 0
 
         for line in StrSplit(content, "`n", "`r") {
@@ -4530,6 +4634,429 @@ LoadLaunchers() {
 }
 
 ;------------------------------------------------
+; CHROME PROFILES (v2.3.0)
+;------------------------------------------------
+; A web launcher can open in one Chrome profile (a work and a personal
+; Google account, say). In launchers.ahk it is written:
+;   net9 {chrome:grunsten@gmail.com}https://app.netlify.com
+; The profile's EMAIL is stored, not Chrome's folder name ("Profile 1"):
+; folder numbers differ between PCs and can change. Each time the
+; launcher fires, the folder is looked up in Chrome's own "Local State"
+; file. If no profile is signed in with that email any more, nothing
+; opens (never the wrong account).
+; Safety: the address after the prefix gets the normal link checks
+; (https:// / http:// only here); the folder must be one Chrome lists, made
+; only of letters, digits, spaces, _ and -; and Chrome gets exactly two
+; things - --profile-directory and the address - never other flags.
+
+; True if the target starts with {chrome:...}. email and url are the
+; two parts (url = the whole target when there's no prefix).
+SplitChromeTarget(target, &email, &url) {
+    email := ""
+    url   := Trim(target)
+    if (!RegExMatch(url, "is)^\{chrome:([^{}]*)\}(.*)$", &m))
+        return false
+    email := Trim(m[1])
+    url   := Trim(m[2])
+    return true
+}
+
+; The email part must be a plain address (it is only compared, never run)
+IsSafeChromeEmail(e) {
+    return StrLen(e) <= 254
+        && RegExMatch(e, "^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+$")
+}
+
+; An address Chrome can take as one argument: http(s) only, no spaces,
+; quote marks or control characters (so it can't split into a flag)
+IsSafeChromeUrl(u) {
+    return StrLen(u) <= 2048
+        && RegExMatch(u, "i)^https?://[^\x00-\x20`"\x7F]+$")
+}
+
+; Chrome's profile folders are "Default", "Profile 1" ... Anything with
+; quotes, slashes, dots or other symbols is refused; so are Chrome's own
+; Guest and System profiles.
+IsSafeChromeFolder(f) {
+    if (f = "Guest Profile" || f = "System Profile")
+        return false
+    return RegExMatch(f, "^[A-Za-z0-9][A-Za-z0-9 _\-]{0,63}$") && SubStr(f, -1) != " "
+}
+
+ChromeUserDataDir() {
+    return EnvGet("LOCALAPPDATA") . "\Google\Chrome\User Data"
+}
+
+; Full path of chrome.exe, or "" if Chrome isn't installed. Windows'
+; App Paths entry first (where Chrome's installer registers itself), then
+; the usual install folders. Only a real file named chrome.exe counts.
+ChromeExe() {
+    cands := []
+    for , root in ["HKLM", "HKCU"] {
+        try cands.Push(RegRead(root . "\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe"))
+    }
+    for , base in [EnvGet("ProgramW6432"), EnvGet("ProgramFiles"), EnvGet("ProgramFiles(x86)"),
+                   EnvGet("LOCALAPPDATA")] {
+        if (base != "")
+            cands.Push(base . "\Google\Chrome\Application\chrome.exe")
+    }
+    for , p in cands {
+        p := Trim(Trim(p), '"')
+        if (!RegExMatch(p, "i)^[a-z]:\\[^%`"<>|*?]*\\chrome\.exe$"))
+            continue
+        attr := FileExist(p)
+        if (attr != "" && !InStr(attr, "D"))
+            return p
+    }
+    return ""
+}
+
+; Chrome's profiles from Local State: an Array of {folder, name, email}
+; (email "" = not signed in). err is "" or a short reason.
+; The list is kept until the file changes (time or size), so a launcher
+; doesn't read the whole file every time it fires.
+ChromeProfiles(&err) {
+    static cacheKey := "", cacheList := []
+    err  := ""
+    out  := []
+    file := ChromeUserDataDir() . "\Local State"
+    if (!FileExist(file)) {
+        err := "Chrome's profile list (Local State) wasn't found."
+        return out
+    }
+    try {
+        size := FileGetSize(file)
+        key  := FileGetTime(file, "M") . "|" . size
+        if (key = cacheKey)
+            return cacheList.Clone()
+        if (size > 20 * 1024 * 1024) {
+            err := "Chrome's profile list is too large to read."
+            return out
+        }
+        data := JsonParse(FileRead(file, "UTF-8"))
+    } catch Error as e {
+        err := "Chrome's profile list couldn't be read (" . e.Message . ")."
+        return out
+    }
+    if (!(data is Map) || !data.Has("profile") || !(data["profile"] is Map)
+        || !data["profile"].Has("info_cache") || !(data["profile"]["info_cache"] is Map)) {
+        err := "Chrome's profile list has no profiles in it."
+        return out
+    }
+    for folder, entry in data["profile"]["info_cache"] {
+        if (!IsSafeChromeFolder(folder) || !(entry is Map))
+            continue
+        name  := (entry.Has("name") && !IsObject(entry["name"])) ? Trim(String(entry["name"])) : ""
+        email := (entry.Has("user_name") && !IsObject(entry["user_name"])) ? Trim(String(entry["user_name"])) : ""
+        if (!IsSafeChromeEmail(email))
+            email := ""
+        out.Push({folder: folder, name: (name != "" ? name : folder), email: email})
+    }
+    cacheKey  := key
+    cacheList := out
+    return out.Clone()
+}
+
+; Opens url in the Chrome profile signed in as email
+LaunchInChrome(email, url) {
+    global config
+    fixHint := "`n`nTo change it, open Edit Shortcuts (" . HotkeyLabel(config["Hotkeys"]["ShowEditGUI"]) .
+               "), pick this launcher and click Chrome Profile..."
+    exe := ChromeExe()
+    if (exe = "") {
+        PlayFeedback("ErrorSound")
+        MsgBox("This launcher opens in Google Chrome as " . email . ", but Chrome isn't installed " .
+               "on this PC.`n`n" . url . fixHint, "Chrome Not Found", "Icon!")
+        return false
+    }
+    folder := ""
+    found  := ""                ; what this PC does have, for the message
+    shown  := 0
+    for , p in ChromeProfiles(&err) {
+        if (p.email != "" && p.email = email) {        ; = ignores upper/lower case
+            folder := p.folder
+            break
+        }
+        if (++shown <= 12)
+            found .= "`n   " . p.name . "  " . Chr(0xB7) . "  " .
+                     (p.email != "" ? p.email : "not signed in to Chrome")
+    }
+    if (folder = "" || !DirExist(ChromeUserDataDir() . "\" . folder)) {
+        PlayFeedback("ErrorSound")
+        ; v2.3.0: list the profiles this PC has, so a mix-up (another PC,
+        ; signed out, a different account) is plain at a glance
+        MsgBox("No Chrome profile on this PC is signed in as " . email . ", so nothing was " .
+               "opened (rather than the wrong account).`n`n" . url .
+               (found != "" ? "`n`nChrome profiles on this PC:" . found .
+                   (shown > 12 ? "`n   ...and " . (shown - 12) . " more" : "") : "") .
+               (err != "" ? "`n`n" . err : "") .
+               "`n`nUsing more than one PC? Sign in to Chrome as " . email . " on this one too " .
+               "(chrome://settings/people), and this shortcut works here as well." .
+               fixHint, "Chrome Profile Not Found", "Icon!")
+        return false
+    }
+    Run('"' . exe . '" --profile-directory="' . folder . '" "' . url . '"')
+    return true
+}
+
+; "Open in which Chrome profile?" window. current = the email saved now
+; ("" = whichever is open). Returns {ok: false} for Cancel, else
+; {ok: true, email: ""} (whichever is open) or {ok: true, email: "..."}.
+; With quiet, returns {ok: true, email: current} without a window when
+; there's nothing to choose (Chrome missing, or fewer than 2 profiles).
+PickChromeProfile(shortcut, current := "", owner := "", quiet := false) {
+    profiles := ChromeProfiles(&err)
+    signed   := []
+    unsigned := 0
+    for , p in profiles {
+        if (p.email != "")
+            signed.Push(p)
+        else
+            unsigned++
+    }
+    if (ChromeExe() = "" || profiles.Length < 2 || signed.Length = 0) {
+        if (quiet)
+            return {ok: true, email: current}
+        why := (ChromeExe() = "") ? "Google Chrome isn't installed on this PC."
+             : (profiles.Length = 0) ? "No Chrome profiles were found." . (err != "" ? "`n" . err : "")
+             : (signed.Length = 0) ? "None of Chrome's profiles is signed in to a Google account."
+             : "Chrome has only one profile on this PC, so there's nothing to choose."
+        if (IsObject(owner))
+            owner.Opt("+OwnDialogs")
+        if (current != "") {
+            ; Let a saved profile be taken off even when there's no choice
+            if (MsgBox(why . "`n`nThis launcher is set to open as " . current . ". Take that off, " .
+                       "so it opens in whichever Chrome profile is open?", "Chrome Profile",
+                       "YesNo Iconi") = "Yes")
+                return {ok: true, email: ""}
+            return {ok: false}
+        }
+        MsgBox(why, "Chrome Profile", "Iconi")
+        return {ok: false}
+    }
+    items  := ["Whichever Chrome profile is open (as before)"]
+    emails := [""]
+    sel    := 1
+    for , p in signed {
+        items.Push(p.name . "   " . Chr(0xB7) . "   " . p.email)
+        emails.Push(p.email)
+        if (current != "" && p.email = current)
+            sel := items.Length
+    }
+    if (current != "" && sel = 1) {
+        ; Saved, but not signed in on this PC: offer to keep it as it is
+        items.Push(current . "   (not signed in on this PC - keep it)")
+        emails.Push(current)
+        sel := items.Length
+    }
+
+    res := {ok: false, email: current}
+    g := Gui("+AlwaysOnTop" . (IsObject(owner) ? " +Owner" . owner.Hwnd : ""), "Chrome Profile - " . shortcut)
+    g.SetFont("s10", "Segoe UI")
+    hdr := g.Add("Text", "x12 y12 w476", "Open '" . shortcut . "' in which Chrome profile?")
+    hdr.SetFont("s10 Bold")
+    lb := g.Add("ListBox", "x12 y40 w476 r" . Min(items.Length, 10) . " Choose" . sel, items)
+    lb.OnEvent("DoubleClick", Done)
+    note := "The site opens already signed in to that account - no signing out and back in."
+    if (unsigned > 0)
+        note .= "`nProfiles not signed in to Google aren't listed (" . unsigned . ")."
+    ; Where the list comes from, said plainly (Robert, 2026-11-27)
+    note .= "`n`nThis list comes from Chrome's own profile list on this PC. MultiShortcuts only " .
+            "reads it: nothing is sent anywhere, Chrome isn't changed, and your passwords, " .
+            "history and cookies are never opened."
+    y := 48 + Min(items.Length, 10) * 20
+    g.Add("Text", "x12 y" . y . " w476 h100 cGray", note)
+    g.Add("Button", "x12 y" . (y + 108) . " w110 h30 Default", "OK").OnEvent("Click", Done)
+    g.Add("Button", "x130 y" . (y + 108) . " w110 h30", "Cancel").OnEvent("Click", (*) => g.Destroy())
+    g.OnEvent("Escape", (*) => g.Destroy())
+    g.OnEvent("Close",  (*) => g.Destroy())
+    hwnd := g.Hwnd
+    g.Show("w500 h" . (y + 150))
+    lb.Focus()
+    WinWaitClose("ahk_id " . hwnd)
+    return res
+
+    Done(*) {
+        i := lb.Value
+        if (i >= 1 && i <= emails.Length) {
+            res.ok    := true
+            res.email := emails[i]
+        }
+        g.Destroy()
+    }
+}
+
+; True when Chrome is installed with 2+ profiles and at least one is
+; signed in, i.e. when asking "which profile?" makes sense
+ChromeHasChoice() {
+    if (ChromeExe() = "")
+        return false
+    profiles := ChromeProfiles(&err)
+    if (profiles.Length < 2)
+        return false
+    for , p in profiles {
+        if (p.email != "")
+            return true
+    }
+    return false
+}
+
+; Puts the chosen profile on (or takes it off) a web address
+WithChromeProfile(url, email) {
+    return (email != "") ? "{chrome:" . email . "}" . url : url
+}
+
+; Edit window button: change the Chrome profile of the target in editCtrl
+ChromeProfileIn(gWin, editCtrl, shortcut) {
+    gWin.Opt("+OwnDialogs")
+    SplitChromeTarget(Trim(editCtrl.Value), &email, &url)
+    if (!RegExMatch(url, "i)^https?://")) {
+        MsgBox("A Chrome profile can be chosen for a web address (https://...) only.",
+               "Chrome Profile", "Iconi")
+        return
+    }
+    pick := PickChromeProfile(shortcut, email, gWin)
+    if (pick.ok)
+        editCtrl.Value := WithChromeProfile(url, pick.email)
+}
+
+;------------------------------------------------
+; JSON (read only) - for Chrome's Local State file
+;------------------------------------------------
+; Objects become Maps, arrays Arrays, true/false 1/0, null "". Throws on
+; anything that isn't valid JSON. Nesting is limited to 64 levels.
+JsonParse(txt) {
+    s := {t: txt, p: 1}
+    if (SubStr(txt, 1, 1) = Chr(0xFEFF))
+        s.p := 2
+    v := JsonValue(s, 0)
+    JsonWs(s)
+    if (s.p <= StrLen(s.t))
+        throw Error("extra text at " . s.p)
+    return v
+}
+
+JsonWs(s) {
+    if (RegExMatch(s.t, "\G[ \t\r\n]+", &m, s.p))
+        s.p += m.Len
+}
+
+JsonValue(s, depth) {
+    if (depth > 64)
+        throw Error("nested too deeply")
+    JsonWs(s)
+    c := SubStr(s.t, s.p, 1)
+    if (c = "{") {
+        obj := Map()
+        s.p++
+        JsonWs(s)
+        if (SubStr(s.t, s.p, 1) = "}") {
+            s.p++
+            return obj
+        }
+        loop {
+            JsonWs(s)
+            if (SubStr(s.t, s.p, 1) != '"')
+                throw Error("expected a name at " . s.p)
+            k := JsonString(s)
+            JsonWs(s)
+            if (SubStr(s.t, s.p, 1) != ":")
+                throw Error("expected : at " . s.p)
+            s.p++
+            obj[k] := JsonValue(s, depth + 1)
+            JsonWs(s)
+            c := SubStr(s.t, s.p, 1)
+            s.p++
+            if (c = "}")
+                return obj
+            if (c != ",")
+                throw Error("expected , or } at " . (s.p - 1))
+        }
+    }
+    if (c = "[") {
+        arr := []
+        s.p++
+        JsonWs(s)
+        if (SubStr(s.t, s.p, 1) = "]") {
+            s.p++
+            return arr
+        }
+        loop {
+            arr.Push(JsonValue(s, depth + 1))
+            JsonWs(s)
+            c := SubStr(s.t, s.p, 1)
+            s.p++
+            if (c = "]")
+                return arr
+            if (c != ",")
+                throw Error("expected , or ] at " . (s.p - 1))
+        }
+    }
+    if (c = '"')
+        return JsonString(s)
+    if (RegExMatch(s.t, "\G-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+\-]?[0-9]+)?", &m, s.p) && m.Len > 0) {
+        s.p += m.Len
+        return Number(m[0])
+    }
+    for word, val in Map("true", 1, "false", 0, "null", "") {
+        if (SubStr(s.t, s.p, StrLen(word)) == word) {
+            s.p += StrLen(word)
+            return val
+        }
+    }
+    throw Error("unexpected text at " . s.p)
+}
+
+JsonString(s) {
+    ; possessive (++ *+): long values don't use up the regex engine's stack
+    if (!RegExMatch(s.t, '\G"((?:[^"\\\x00-\x1F]++|\\.)*+)"', &m, s.p))
+        throw Error("bad text value at " . s.p)
+    s.p += m.Len
+    raw := m[1]
+    if (!InStr(raw, "\"))
+        return raw
+    out := ""
+    i := 1
+    n := StrLen(raw)
+    while (i <= n) {
+        c := SubStr(raw, i, 1)
+        if (c != "\") {
+            out .= c
+            i++
+            continue
+        }
+        e := SubStr(raw, i + 1, 1)
+        i += 2
+        switch e, true {
+            case '"', "\", "/": out .= e
+            case "b": out .= "`b"
+            case "f": out .= Chr(12)
+            case "n": out .= "`n"
+            case "r": out .= "`r"
+            case "t": out .= "`t"
+            case "u":
+                hex := SubStr(raw, i, 4)
+                if (!RegExMatch(hex, "^[0-9A-Fa-f]{4}$"))
+                    throw Error("bad \u escape")
+                code := Integer("0x" . hex)
+                i += 4
+                ; A surrogate pair (emoji and the like) makes one character
+                if (code >= 0xD800 && code <= 0xDBFF
+                    && RegExMatch(SubStr(raw, i, 6), "^\\u([Dd][C-Fc-f][0-9A-Fa-f]{2})$", &lo)) {
+                    code := 0x10000 + ((code - 0xD800) << 10) + (Integer("0x" . lo[1]) - 0xDC00)
+                    i += 6
+                } else if (code >= 0xD800 && code <= 0xDFFF) {
+                    code := 0xFFFD          ; a lone half: replacement character
+                }
+                out .= (code = 0) ? "" : Chr(code)
+            default:
+                throw Error("bad escape \" . e)
+        }
+    }
+    return out
+}
+
+;------------------------------------------------
 ; LAUNCH TARGET
 ;------------------------------------------------
 LaunchTarget(target, shortcut := "") {
@@ -4541,7 +5068,11 @@ LaunchTarget(target, shortcut := "") {
         TrackUsage(shortcut, "launcher")
 
     try {
-        if (RegExMatch(target, "i)^[a-z][a-z0-9+.\-]+:")) {
+        if (SplitChromeTarget(target, &cEmail, &cUrl)) {
+            ; v2.3.0: open in the Chrome profile signed in as cEmail
+            if (!LaunchInChrome(cEmail, cUrl))
+                return
+        } else if (RegExMatch(target, "i)^[a-z][a-z0-9+.\-]+:")) {
             ; Web link, email or protocol handler
             Run(target)
         } else {
@@ -6251,7 +6782,8 @@ ResolvePlaceholders(text, depth := 0) {
 }
 
 LoadTextExpansions() {
-    global textExpansionPath, loadedExpansions, registeredExpansions, instantExpansions
+    global textExpansionPath, loadedExpansions, registeredExpansions, instantExpansions, lastSeenText
+    UnregisterTriggerVariants()       ; v2.3.0: first - see LoadLaunchers
     ; Disable previously registered hotstrings using stored options
     for sc, opts in registeredExpansions {
         try Hotstring(opts . sc, , "Off")
@@ -6263,6 +6795,7 @@ LoadTextExpansions() {
         return
     try {
         content := FileRead(textExpansionPath, "UTF-8")
+        lastSeenText[textExpansionPath] := content
         for line in StrSplit(content, "`n", "`r") {
             ; Only leading space is trimmed: trailing spaces belong to the
             ; expansion (the editor keeps them on purpose)
@@ -6719,9 +7252,7 @@ AlmostAutoMatch(shortcut) {
 RegisterTriggerVariants() {
     global registeredVariants, loadedExpansions, loadedLaunchers
     global registeredExpansions, registeredLaunchers, autoTrig
-    for str, opts in registeredVariants
-        try Hotstring(opts . str, , "Off")
-    registeredVariants := Map()
+    UnregisterTriggerVariants()
     if (!autoTrig["DoubleTap"] && !autoTrig["AutoCap"])
         return
     taken := Map()
@@ -6750,6 +7281,20 @@ RegisterTriggerVariants() {
             }
         }
     }
+}
+
+; Switches off every Double Tap / capital variant. Never turns off a
+; shortcut of the same name that is registered now (that would leave it
+; dead until a reload).
+UnregisterTriggerVariants() {
+    global registeredVariants, registeredLaunchers, registeredExpansions
+    for str, opts in registeredVariants {
+        if ((registeredLaunchers.Has(str) && registeredLaunchers[str] = opts)
+            || (registeredExpansions.Has(str) && registeredExpansions[str] = opts))
+            continue
+        try Hotstring(opts . str, , "Off")
+    }
+    registeredVariants := Map()
 }
 
 AddTriggerVariant(str, opts, isText, val, sc, cap, taken) {
