@@ -178,6 +178,10 @@
 ;     switched off before the new shortcuts go on; every save checks the
 ;     shortcut is really on and says so if not.
 ; v2.4.0 (2026-12-10):
+;   - Space bar (Hold for symbols / Shift): Space must now be held alone
+;     350 ms instead of 250 before it acts, so a thumb resting on Space
+;     no longer types symbols by accident. Settings > Space bar > How
+;     long to hold Space... changes it (prefs.ini [HoldKeys] SpaceMs).
 ;   - Alt+X adds ANY kind of shortcut (X = multiple). It looks at what
 ;     is selected: a file or folder in File Explorer (read from Explorer,
 ;     no clipboard) -> app / document / folder launcher; a highlighted
@@ -357,7 +361,7 @@ global spaceSubMenu      := ""        ; the tray sub-menu (rebuilt with the tray
 global spaceItemOff      := "Off - normal space bar"
 global spaceItemSym      := "Hold for symbols   (Space + J = !)"
 global spaceItemShift    := "Hold for Shift   (Space + a = A)"
-global spaceSymMs        := 250       ; how long Space is held alone before it becomes the symbol layer
+global spaceSymMs        := 350       ; how long Space is held alone before it becomes the symbol layer (v2.4.0: was 250)
 ; Hold Space, then tap the letter. Order = how the list is shown.
 global spaceSymbolList := [
     ["j", "!"],     ; right index, home row
@@ -1106,6 +1110,7 @@ ShowBigSettings(x := "", y := "") {
         ["pick", "Like semicolon (`; / Ctrl)",   mouseKeyOn && mouseKeyMode != "alt",  () => SetMouseMode("ctrl")],
         ["head", "Fine-Tune Your Keys"],
         ["do",   "How long to hold...",          SetHoldKeysTime],
+        ["do",   "How long to hold Space...",    SetSpaceHoldTime],
         ["open", "Change the " . config["Triggers"]["WinCmd"] . " and " . config["Triggers"]["AppLaunch"] . " keys...", () => ShowTriggerSetup()]
     ]
 
@@ -7950,7 +7955,7 @@ LoadHoldKeysPrefs() {
         sp := IniRead(prefsPath, "HoldKeys", "SpaceSymbols", "0")
         spaceSymOn := (sp = "1" || sp = "shift")
         spaceMode  := (sp = "shift") ? "shift" : "symbols"
-        sms := IniRead(prefsPath, "HoldKeys", "SpaceMs", "250")
+        sms := IniRead(prefsPath, "HoldKeys", "SpaceMs", "350")
         if (IsInteger(sms) && sms >= 150 && sms <= 1000)
             spaceSymMs := Integer(sms)
     }
@@ -8084,6 +8089,8 @@ BuildSpaceMenu() {
     spaceSubMenu.Add(spaceItemOff,   (*) => SetSpaceMode("off"))
     spaceSubMenu.Add(spaceItemSym,   (*) => SetSpaceMode("symbols"))
     spaceSubMenu.Add(spaceItemShift, (*) => SetSpaceMode("shift"))
+    spaceSubMenu.Add()
+    spaceSubMenu.Add("How long to hold Space...", SetSpaceHoldTime)
     MarkSpaceMenu()
     return spaceSubMenu
 }
@@ -8464,6 +8471,27 @@ SetHoldKeysTime(*) {
     holdKeysMs := Integer(v)
     try IniWrite(holdKeysMs, prefsPath, "HoldKeys", "HoldMs")
     TrayTip("Hold Keys Timing", "Hold time set to " . holdKeysMs . " ms.", "Iconi")
+}
+
+; v2.4.0: how long Space must be held alone before it gives symbols or
+; Shift. Saved in prefs.ini [HoldKeys] SpaceMs (150 to 1000).
+SetSpaceHoldTime(*) {
+    global spaceSymMs, prefsPath
+    IB := InputBox("How long Space must be held (with no other key) before it gives`n" .
+                   "symbols or Shift, in milliseconds (1000 = one second).`n`n" .
+                   "Getting symbols you didn't mean? Make it longer.`n" .
+                   "Default 350.  Allowed 150 to 1000.",
+                   "Space Bar Hold Time", "w400 h200", spaceSymMs)
+    if (IB.Result = "Cancel")
+        return
+    v := Trim(IB.Value)
+    if (!IsInteger(v) || v < 150 || v > 1000) {
+        MsgBox("Please enter a whole number from 150 to 1000.", "Space Bar Hold Time", "Icon!")
+        return
+    }
+    spaceSymMs := Integer(v)
+    try IniWrite(spaceSymMs, prefsPath, "HoldKeys", "SpaceMs")
+    TrayTip("Space Bar Hold Time", "Space hold time set to " . spaceSymMs . " ms.", "Iconi")
 }
 
 ; key = the physical key or button, tapKey = what a tap types (default: key)

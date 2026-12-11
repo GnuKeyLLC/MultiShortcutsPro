@@ -13,6 +13,7 @@
 - People upgrading see a one-time What's New message about Alt+X.
 
 ### Changed
+- **The space bar waits a little longer.** With **Hold for symbols** or **Hold for Shift** on, Space must now be held on its own for about a third of a second (350 ms, was 250 ms) before it gives a symbol or Shift, so a thumb resting on Space no longer types symbols by accident. To change it: tray menu → **Settings → Space bar → How long to hold Space...** (150 to 1000 ms), or **How long to hold Space...** on the Alt+O screen. A time you set yourself is kept.
 - Alt+T, Alt+A, Alt+W, Alt+D and Alt+C work exactly as before. Help (Alt+H) and the Quick Start list Alt+X first.
 
 ### Security and privacy
