@@ -2,7 +2,7 @@
 #SingleInstance Force
 
 ;================================================
-; MULTISHORTCUTS PRO v2.4.0 - 2026
+; MULTISHORTCUTS PRO v2.4.1 - 2026
 ; STARTER & FULL MODES - ; / ` / = SHORTCUT FAMILIES
 ;================================================
 ; © GnuKey LLC
@@ -218,7 +218,7 @@
 ;------------------------------------------------
 ; Version shown in every window title, tray tip and the tray tooltip.
 ; Change it here only.
-global appVersion := "2.4.0"
+global appVersion := "2.4.1"
 
 global config := Map(
     "Hotkeys", Map(
@@ -8240,8 +8240,11 @@ SpaceSymbolKey(*) {
     }
     OnUp(hook, vk, sc) {
         Critical
-        if (ModChar(vk) != "")
-            downMods.Delete(NormalizeModVk(vk, sc))
+        ; A release can arrive for a key never seen going down (pressed while
+        ; the PC was locked, or sent by another program): nothing to forget
+        upVk := NormalizeModVk(vk, sc)
+        if (downMods.Has(upVk))
+            downMods.Delete(upVk)
     }
 
     ih := InputHook("I2")                  ; this script's own replays pass through
@@ -8547,8 +8550,11 @@ HoldKey(key, vkNum, modifier, tapKey := "") {
     }
     OnUp(hook, vk, sc) {
         Critical
-        if (ModChar(vk) != "")
-            downMods.Delete(NormalizeModVk(vk, sc))
+        ; A release can arrive for a key never seen going down (pressed while
+        ; the PC was locked, or sent by another program): nothing to forget
+        upVk := NormalizeModVk(vk, sc)
+        if (downMods.Has(upVk))
+            downMods.Delete(upVk)
     }
 
     ih := InputHook("I2")

@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.4.1
+
+### Fixed
+- An "Error: Item has no value" message could appear, with nobody at the keyboard, when Windows reported Shift, Ctrl, Alt or Win being let go without MultiShortcuts having seen it pressed. That release is now ignored. Fixed for the space bar and for the hold keys (`;`, `` ` ``, Caps Lock, middle button).
+
 ## v2.4.0
 
 ### New
